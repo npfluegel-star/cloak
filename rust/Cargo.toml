@@ -1,0 +1,8 @@
+[package]
+name = "cloak_stark"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of the Cloak from-scratch STARK hot paths (Goldilocks field, NTT, Merkle, FRI)"
+
+[dependencies]
+blake2 = "0.10"

@@ -18,7 +18,7 @@ the point is the climb. Everything is STARK/FRI, bottom-up — because productio
 | A2 | FRI — the low-degree test (fold / commit / query) | ✅ |
 | A3 | First full STARK: Fibonacci AIR → composition poly → FRI, with trace↔proof binding | ✅ |
 | A4 | Zero-knowledge: general multi-column AIR + trace blinding + a Poseidon hash-preimage proof | ✅ |
-| A5 | Matmul AIR + port hot paths to Rust | ▶️ |
+| A5 | Verifiable dot product / linear layer AIR + Rust port of the hot paths (parity-tested) | ✅ |
 
 **Track B — Concrete-ML** (encrypted inference, library) · **Track C — the summit** (leveled BGV/RLWE
 by hand → prove one encrypted linear layer via a zkVM). See `docs/` / the plan for the full ladder.
@@ -26,14 +26,16 @@ by hand → prove one encrypted linear layer via a zkVM). See `docs/` / the plan
 ## Layout
 
 ```
-prototype/cloak_stark/   the from-scratch STARK (field, ntt, poly, merkle, transcript, fri, stark)
+prototype/cloak_stark/   the from-scratch STARK (field, ntt, poly, merkle, transcript, fri, stark, air, poseidon, matmul)
 prototype/tests/         a binary scoreboard per milestone (accept truth, reject every cheat)
+rust/                    Rust port of the hot paths (field, ntt, merkle, fri) — parity-tested vs Python
 ```
 
 ## Run
 
 ```
-cd prototype && python3 -m pytest -q
+cd prototype && python3 -m pytest -q      # Python: the readable reference
+cd rust && cargo test                     # Rust: the fast port, parity-checked against Python
 ```
 
 ## Design notes
