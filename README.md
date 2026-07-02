@@ -29,6 +29,11 @@ correct inside a **RISC0 zkVM**: the guest recomputes the encrypted linear layer
 the host verifies the zk-STARK receipt and checks it decrypts to the true value. A **verifiable confidential
 linear layer** — the server never sees `x`, the client never re-runs the computation.
 
+**C3 — the purist summit** ✅: `verifiable_fhe.py` proves that same encrypted dot product in **our own
+from-scratch STARK** (no zkVM). The homomorphic MAC is kept un-reduced so it fits the Goldilocks field, and
+each coefficient's multiply-accumulate is proven with the A5 dot-product AIR. Now *every* layer of trust is
+hand-rolled: field → FRI → AIR → FHE. Run: `cd prototype && python3 -m pytest tests/test_verifiable_fhe.py`.
+
 ## Layout
 
 ```
