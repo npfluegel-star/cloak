@@ -68,15 +68,16 @@ class AIR:
     # ---- the shared constraint->composition map (identical for prover & verifier) ----
     def _n_trans(self):
         zero_row = [Fp(0)] * self.w
-        return len(self.transition(zero_row, zero_row))
+        return len(self.transition(zero_row, zero_row, Fp(1)))
 
     def _composition(self, x, cur, nxt, alphas):
         g, n = self.g, self.n
         Z = x.pow(n) - Fp(1)                      # vanishes on the whole trace domain
         last = x - g.pow(n - 1)                    # the one row a 2-row transition can't reach
         terms = []
-        # transition quotients: enforced on rows 0..n-2
-        for t in self.transition(cur, nxt):
+        # transition quotients: enforced on rows 0..n-2. `x` is passed so constraints can
+        # read public position-dependent values (e.g. Poseidon's per-row round constants).
+        for t in self.transition(cur, nxt, x):
             terms.append(t * last / Z)
         # boundary quotients: (f_col(x) - value) / (x - g^row)
         for (col, row, val) in self.boundaries:

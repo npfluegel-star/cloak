@@ -27,7 +27,7 @@ def _fib_cols(s0, s1, n=N):
     return [a, b]
 
 
-def _transition(cur, nxt):
+def _transition(cur, nxt, x):
     return [nxt[0] - cur[1], nxt[1] - (cur[0] + cur[1])]
 
 

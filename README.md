@@ -17,8 +17,8 @@ the point is the climb. Everything is STARK/FRI, bottom-up — because productio
 | A1 | Toolbox: Goldilocks field, NTT, polynomials, Merkle, Fiat-Shamir | ✅ |
 | A2 | FRI — the low-degree test (fold / commit / query) | ✅ |
 | A3 | First full STARK: Fibonacci AIR → composition poly → FRI, with trace↔proof binding | ✅ |
-| A4 | Zero-knowledge: trace masking + a hash-preimage proof (Poseidon AIR) | ▶️ |
-| A5 | Matmul AIR + port hot paths to Rust | ⏳ |
+| A4 | Zero-knowledge: general multi-column AIR + trace blinding + a Poseidon hash-preimage proof | ✅ |
+| A5 | Matmul AIR + port hot paths to Rust | ▶️ |
 
 **Track B — Concrete-ML** (encrypted inference, library) · **Track C — the summit** (leveled BGV/RLWE
 by hand → prove one encrypted linear layer via a zkVM). See `docs/` / the plan for the full ladder.
