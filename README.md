@@ -21,22 +21,30 @@ the point is the climb. Everything is STARK/FRI, bottom-up — because productio
 | A5 | Verifiable dot product / linear layer AIR + Rust port of the hot paths (parity-tested) | ✅ |
 
 **Track B — Concrete-ML** ✅ (encrypted inference: `fhe/b1_logistic.py`, `fhe/b2_mlp.py` — FHE preds match
-plaintext) · **Track C — the summit** ▶️ (hand-roll leveled BGV/RLWE → prove one encrypted linear layer via
-a zkVM). See the plan for the full ladder.
+plaintext).
+
+**Track C — the summit** ✅ **REACHED.** `bfv.py` hand-rolls a leveled BFV/RLWE scheme (encrypt / add /
+ct×plaintext / decrypt → an encrypted dot product). `zkvm/` then proves that homomorphic dot product
+correct inside a **RISC0 zkVM**: the guest recomputes the encrypted linear layer and commits the result,
+the host verifies the zk-STARK receipt and checks it decrypts to the true value. A **verifiable confidential
+linear layer** — the server never sees `x`, the client never re-runs the computation.
 
 ## Layout
 
 ```
-prototype/cloak_stark/   the from-scratch STARK (field, ntt, poly, merkle, transcript, fri, stark, air, poseidon, matmul)
+prototype/cloak_stark/   the from-scratch STARK (field, ntt, poly, merkle, transcript, fri, stark, air, poseidon, matmul, bfv)
 prototype/tests/         a binary scoreboard per milestone (accept truth, reject every cheat)
 rust/                    Rust port of the hot paths (field, ntt, merkle, fri) — parity-tested vs Python
+fhe/                     Track B: encrypted inference with Concrete-ML (needs a Python <3.13 venv)
+zkvm/                    Track C summit: RISC0 proof of the encrypted dot product (core + guest + host)
 ```
 
 ## Run
 
 ```
-cd prototype && python3 -m pytest -q      # Python: the readable reference
-cd rust && cargo test                     # Rust: the fast port, parity-checked against Python
+cd prototype && python3 -m pytest -q                 # Python: the readable reference
+cd rust && cargo test                                # Rust: the fast port, parity-checked against Python
+cd zkvm && python3 gen_vector.py && cargo run --release -p host   # the summit: prove + verify the encrypted linear layer
 ```
 
 ## Design notes
