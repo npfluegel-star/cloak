@@ -1,0 +1,43 @@
+# Cloak
+
+A from-scratch crypto moonshot: **build a STARK proof system by hand**, then climb toward
+**verifiable confidential inference** — running a model on encrypted data (FHE) *and* emitting a
+zero-knowledge proof it was computed correctly.
+
+This is a deliberately-hard learning build (Rust + cryptography from ~zero). Value is optional;
+the point is the climb. Everything is STARK/FRI, bottom-up — because production zkVMs (RISC0 / SP1)
+*are* STARK provers, so hand-rolling one demystifies the tools used at the summit.
+
+## Where it's at
+
+**Track A — STARK from scratch** (Python prototype in `prototype/`, Rust port later):
+
+| Milestone | What | Status |
+|---|---|---|
+| A1 | Toolbox: Goldilocks field, NTT, polynomials, Merkle, Fiat-Shamir | ✅ |
+| A2 | FRI — the low-degree test (fold / commit / query) | ✅ |
+| A3 | First full STARK: Fibonacci AIR → composition poly → FRI, with trace↔proof binding | ✅ |
+| A4 | Zero-knowledge: trace masking + a hash-preimage proof (Poseidon AIR) | ▶️ |
+| A5 | Matmul AIR + port hot paths to Rust | ⏳ |
+
+**Track B — Concrete-ML** (encrypted inference, library) · **Track C — the summit** (leveled BGV/RLWE
+by hand → prove one encrypted linear layer via a zkVM). See `docs/` / the plan for the full ladder.
+
+## Layout
+
+```
+prototype/cloak_stark/   the from-scratch STARK (field, ntt, poly, merkle, transcript, fri, stark)
+prototype/tests/         a binary scoreboard per milestone (accept truth, reject every cheat)
+```
+
+## Run
+
+```
+cd prototype && python3 -m pytest -q
+```
+
+## Design notes
+
+- **Field:** Goldilocks `p = 2^64 − 2^32 + 1` (fast reduction, 2-adic → fast NTT).
+- **No elliptic curves / pairings** — FRI-based STARK, transparent (no trusted setup).
+- **Roll your own field** (instructive); **don't** hand-roll pairings (a security foot-gun, and unneeded).
