@@ -20,8 +20,9 @@ the point is the climb. Everything is STARK/FRI, bottom-up — because productio
 | A4 | Zero-knowledge: general multi-column AIR + trace blinding + a Poseidon hash-preimage proof | ✅ |
 | A5 | Verifiable dot product / linear layer AIR + Rust port of the hot paths (parity-tested) | ✅ |
 
-**Track B — Concrete-ML** (encrypted inference, library) · **Track C — the summit** (leveled BGV/RLWE
-by hand → prove one encrypted linear layer via a zkVM). See `docs/` / the plan for the full ladder.
+**Track B — Concrete-ML** ✅ (encrypted inference: `fhe/b1_logistic.py`, `fhe/b2_mlp.py` — FHE preds match
+plaintext) · **Track C — the summit** ▶️ (hand-roll leveled BGV/RLWE → prove one encrypted linear layer via
+a zkVM). See the plan for the full ladder.
 
 ## Layout
 

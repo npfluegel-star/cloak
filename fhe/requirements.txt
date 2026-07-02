@@ -1,0 +1,8 @@
+# Track B — encrypted inference (Zama Concrete-ML).
+# Concrete-ML requires Python >=3.8,<3.13 (the repo's default python3 is 3.14, too new).
+# Set up an isolated interpreter, e.g.:
+#   uv venv --python 3.11 fhe/.venv
+#   uv pip install --python fhe/.venv/bin/python -r fhe/requirements.txt
+#   fhe/.venv/bin/python fhe/b1_logistic.py
+concrete-ml
+scikit-learn
