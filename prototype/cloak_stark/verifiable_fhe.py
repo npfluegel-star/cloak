@@ -15,7 +15,8 @@ product we built in A5 (`matmul.dot_product_air`). So C3 = prove all 2N coeffici
 
 from __future__ import annotations
 
-from .matmul import dot_product_air, dot_columns
+from .matmul import (dot_product_air, dot_columns,
+                     batched_dot_air, batched_dot_columns)
 from .air import prove_air, verify_air
 
 # a dot_product_air trace has length = MAC_LEN + 1 (a power of two), so MAC_LEN = 15 lets us
@@ -57,3 +58,35 @@ def prove_encrypted_dot(bfv, enc_xs, weights, seed=0):
 def verify_encrypted_dot(proofs, airs) -> bool:
     """Verify every coefficient-MAC proof. True == the whole encrypted linear layer is correct."""
     return all(verify_air(air, pf) for air, pf in zip(airs, proofs))
+
+
+# --- C4: the WHOLE encrypted linear layer in a SINGLE STARK proof ----------------
+# C3 emits 2N proofs (one per ciphertext coefficient). Here we batch all 2N coefficient MACs
+# into ONE trace with the reset-selector AIR, so the entire confidential linear layer is
+# certified by a single FRI proof — the efficient, production-shaped form.
+
+def _mac_batch(enc_xs, weights, n):
+    a_lists, zs = [], []
+    for poly in (0, 1):                       # c0 then c1
+        for i in range(n):
+            a_lists.append([enc_xs[k][poly][i] for k in range(len(enc_xs))])
+            zs.append(sum(enc_xs[k][poly][i] * weights[k] for k in range(len(enc_xs))))
+    b_lists = [list(weights)] * len(a_lists)
+    return a_lists, b_lists, zs
+
+
+def prove_encrypted_dot_single(bfv, enc_xs, weights, seed=0):
+    """Prove the ENTIRE encrypted dot product (all 2N coefficient MACs) in ONE proof.
+
+    Returns (output_ciphertext, air, proof)."""
+    n = bfv.n
+    a_lists, b_lists, zs = _mac_batch(enc_xs, weights, n)
+    dot_len = len(enc_xs)
+    air = batched_dot_air(zs, dot_len, n_blind=0)
+    proof = prove_air(air, batched_dot_columns(a_lists, b_lists, dot_len), seed=seed)
+    out = encrypted_dot_unreduced(enc_xs, weights, n)
+    return out, air, proof
+
+
+def verify_encrypted_dot_single(air, proof) -> bool:
+    return verify_air(air, proof)

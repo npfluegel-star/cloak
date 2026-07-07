@@ -16,7 +16,8 @@ a and b are the (hidden) input vectors; only z is public. Multiply-accumulate as
 
 from __future__ import annotations
 
-from .field import Fp
+from .field import Fp, primitive_root_of_unity
+from .poly import interpolate
 from .air import AIR, prove_air, verify_air
 
 
@@ -60,3 +61,48 @@ def prove_linear_layer(W, x, seed=None):
 
 def verify_linear_layer(proofs, airs) -> bool:
     return all(verify_air(air, pf) for air, pf in zip(airs, proofs))
+
+
+# --- BATCHED: prove MANY independent dot products in ONE STARK proof --------------
+# The upgrade over dot_product_air: instead of one proof per dot product, we lay D of them
+# end-to-end in a single trace, separated by a public RESET selector. One FRI proof then
+# certifies the whole batch — this is what turns "32 proofs for a layer" into "1 proof".
+#
+# Trace (columns a, b, acc), block size B = dot_len + 1 per dot product:
+#   at each block start (row r with r % B == 0): acc is RESET to 0 (a leading zero row);
+#   within a block: acc[t+1] = acc[t] + a[t+1]*b[t+1];
+#   the dot product z_d lands at the block's last row.
+# `first(x)` is a public 0/1 polynomial marking block starts; the transition reads first(g*x)
+# (the next row's flag) to decide reset-vs-accumulate — so the reset is baked into one uniform
+# constraint:  acc_next = (1 - first_next) * (acc_cur + a_next*b_next).
+
+def batched_dot_air(zs, dot_len, n_blind=0) -> AIR:
+    """One AIR proving D dot products z_d = sum_k a_{d,k} b_{d,k}, each of length `dot_len`."""
+    D = len(zs)
+    B = dot_len + 1
+    n = D * B
+    if n & (n - 1) != 0:
+        raise ValueError(f"D*(dot_len+1) must be a power of two, got {n}")
+    g = primitive_root_of_unity(n)
+    first_poly = interpolate([Fp(1 if r % B == 0 else 0) for r in range(n)])  # public selector
+
+    def transition(cur, nxt, x):
+        first_next = first_poly.eval(x * g)          # is the NEXT row a block start?
+        return [nxt[2] - (Fp(1) - first_next) * (cur[2] + nxt[0] * nxt[1])]
+
+    boundaries = [(2, 0, 0)]                          # first block starts at acc 0
+    boundaries += [(2, d * B + (B - 1), int(Fp(z))) for d, z in enumerate(zs)]  # each output
+    return AIR(3, n, transition, boundaries, constraint_degree=3, n_blind=n_blind)
+
+
+def batched_dot_columns(a_lists, b_lists, dot_len):
+    """Trace columns for D dot products: each block is a zero row then `dot_len` MAC rows."""
+    A, B_, ACC = [], [], []
+    for a_vec, b_vec in zip(a_lists, b_lists):
+        A.append(Fp(0)); B_.append(Fp(0)); ACC.append(Fp(0))      # block-start reset row
+        acc = Fp(0)
+        for k in range(dot_len):
+            a, b = Fp(a_vec[k]), Fp(b_vec[k])
+            acc = acc + a * b
+            A.append(a); B_.append(b); ACC.append(acc)
+    return [A, B_, ACC]

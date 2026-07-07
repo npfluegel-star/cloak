@@ -34,6 +34,11 @@ from-scratch STARK** (no zkVM). The homomorphic MAC is kept un-reduced so it fit
 each coefficient's multiply-accumulate is proven with the A5 dot-product AIR. Now *every* layer of trust is
 hand-rolled: field → FRI → AIR → FHE. Run: `cd prototype && python3 -m pytest tests/test_verifiable_fhe.py`.
 
+**C4 — the whole layer in ONE proof** ✅: a **batched multi-dot-product AIR** (reset-selector trace) folds
+all `2N` coefficient MACs into a single trace, so the entire confidential linear layer is certified by *one*
+FRI proof instead of `2N` — the efficient, production-shaped form (`matmul.batched_dot_air`,
+`verifiable_fhe.prove_encrypted_dot_single`).
+
 ## Layout
 
 ```
