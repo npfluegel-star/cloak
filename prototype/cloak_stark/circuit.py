@@ -109,6 +109,24 @@ def build_modreduce_circuit(a, k):
     return bld.build(), r
 
 
+def build_fhe_mac_circuit(cs, ws, k):
+    """Verifiable confidential linear-op coefficient WITH the mod-q reduction proven in-circuit:
+    prove r = (sum_i ws[i]*cs[i]) mod 2^k. C3-C5 sidestepped the reduction (the un-reduced trick);
+    here it is done properly by composing the MAC gates with the modular-reduction gadget. This is
+    the atom of a verifiable *and* confidential FHE ring operation: the server proves it computed a
+    ciphertext coefficient correctly, modulus and all, without the client re-doing the work."""
+    bld = _Builder()
+    c_sigs = [f"c{i}" for i in range(len(cs))]
+    ssig, sval = _dot(bld, ws, c_sigs, cs, "macsum")     # sum_i ws[i]*cs[i]
+    q = 1 << k
+    r, quo = sval % q, sval // q
+    bld.gate(q, 1, 0, -1, 0, ("quo", quo), ("r", r), (ssig, sval))   # q*quo + r - macsum = 0
+    add_range_check(bld, "r", r, k)                       # r in [0, 2^k)
+    add_range_check(bld, "quo", quo, k)                   # bound quo (no field wraparound)
+    bld.gate(1, 0, 0, 0, -r, ("r", r), (None, 0), (None, 0))         # pin r public
+    return bld.build(), r
+
+
 def build_network_circuit(W1, W2, x):
     """Build the PLONK circuit for y = W2 . square(W1 . x). Returns (circuit, y_public)."""
     bld = _Builder()
