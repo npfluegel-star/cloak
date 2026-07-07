@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cloak_stark.circuit import (build_fhe_mul_rescale_circuit,
                                  build_confidential_nonlinear_neuron_circuit,
                                  build_confidential_network_circuit,
-                                 confidential_network_ref, build_bigmul_circuit)
+                                 confidential_network_ref, build_bigmul_circuit,
+                                 build_bigmul_modq_circuit)
 from cloak_stark.field import P
 from cloak_stark.plonk import prove_plonk, verify_plonk
 
@@ -57,3 +58,15 @@ def test_multilimb_modmul_beyond_the_field():
     ck, z = build_bigmul_circuit(x, y, w, L)
     assert verify_plonk(ck, prove_plonk(ck, seed=1)) is True
     assert z == (x * y) % q                                  # correct multi-limb modular product
+
+
+def test_multilimb_modmul_arbitrary_modulus():
+    # the general case: an ARBITRARY (non-power-of-two) modulus q > p, via the identity
+    # x*y = k*q + z with a multi-limb z < q comparison. Completes real-q modular arithmetic.
+    w, L = 22, 3
+    q = (1 << 65) + (1 << 33) + 7                            # arbitrary, > p
+    assert q > P
+    x, y = (1 << 64) + 123456789, (1 << 63) + 987654321     # both > p
+    ck, z = build_bigmul_modq_circuit(x, y, q, w, L)
+    assert verify_plonk(ck, prove_plonk(ck, seed=1)) is True
+    assert z == (x * y) % q

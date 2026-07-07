@@ -296,6 +296,91 @@ def build_bigmul_circuit(x, y, w, L):
     return bld.build(), z
 
 
+def _schoolbook(bld, av, asig, bv, bsig, w, L, prefix, addend=None):
+    """Canonical 2L-limb representation of (a*b + addend) in-circuit: column sums of partial
+    products (+ optional addend limbs on the low columns), carry-normalized. Returns 2L (sig,val)."""
+    B = 1 << w
+    carry_sig, carry_val = None, 0
+    out = []
+    for kk in range(2 * L):
+        acc_sig, acc_val = carry_sig, carry_val
+
+        def push(sig, val):
+            nonlocal acc_sig, acc_val
+            if acc_sig is None:
+                acc_sig, acc_val = sig, val
+            else:
+                nsig, nval = f"{prefix}s{kk}_{sig}", acc_val + val
+                bld.gate(1, 1, 0, -1, 0, (acc_sig, acc_val), (sig, val), (nsig, nval))
+                acc_sig, acc_val = nsig, nval
+
+        for i in range(L):
+            j = kk - i
+            if 0 <= j < L:
+                p = av[i] * bv[j]
+                psig = f"{prefix}p{kk}_{i}"
+                bld.gate(0, 0, 1, -1, 0, (asig[i], av[i]), (bsig[j], bv[j]), (psig, p))
+                push(psig, p)
+        if addend is not None and kk < len(addend):
+            push(addend[kk][0], addend[kk][1])
+
+        if acc_sig is None:
+            lsig = f"{prefix}L{kk}"
+            bld.gate(1, 0, 0, 0, 0, (lsig, 0), (None, 0), (None, 0))     # pin a zero limb
+            out.append((lsig, 0))
+            carry_sig, carry_val = None, 0
+            continue
+        limb, ncarry = acc_val % B, acc_val // B
+        bld.gate(B, 1, 0, -1, 0, (f"{prefix}cy{kk}", ncarry), (f"{prefix}L{kk}", limb), (acc_sig, acc_val))
+        add_range_check(bld, f"{prefix}L{kk}", limb, w)
+        add_range_check(bld, f"{prefix}cy{kk}", ncarry, w + 8)
+        out.append((f"{prefix}L{kk}", limb))
+        carry_sig, carry_val = f"{prefix}cy{kk}", ncarry
+    return out
+
+
+def build_bigmul_modq_circuit(x, y, q, w, L):
+    """Multi-limb modular multiply for ARBITRARY q > p (not just powers of two): prove z = x*y mod q.
+    Proves the integer identity x*y = k*q + z across two multi-limb schoolbook products, plus a
+    multi-limb z < q comparison (which pins z uniquely). Completes the mechanism real-FHE q needs."""
+    B = 1 << w
+    z, kk = (x * y) % q, (x * y) // q
+    xl, yl, kl, zl, ql = (_to_limbs(v, w, L) for v in (x, y, kk, z, q))
+    bld = _Builder()
+    xs, ys, ks, zs, qs = ([f"{n}{i}" for i in range(L)] for n in "xykzq")
+    for i in range(L):
+        for sig, val in ((xs[i], xl[i]), (ys[i], yl[i]), (ks[i], kl[i]), (zs[i], zl[i])):
+            add_range_check(bld, sig, val, w)
+        bld.gate(1, 0, 0, 0, -ql[i], (qs[i], ql[i]), (None, 0), (None, 0))   # q public constants
+
+    lhs = _schoolbook(bld, xl, xs, yl, ys, w, L, "L_")
+    rhs = _schoolbook(bld, kl, ks, ql, qs, w, L, "R_", addend=list(zip(zs, zl)))
+    for (ls, lv), (rs, rv) in zip(lhs, rhs):
+        bld.gate(1, -1, 0, 0, 0, (ls, lv), (rs, rv), (None, 0))              # lhs_i - rhs_i = 0
+
+    # z < q  <=>  (q-1) - z >= 0 with no final borrow (a multi-limb subtraction)
+    qm1 = _to_limbs(q - 1, w, L)
+    borrow_sig, borrow_val = None, 0
+    for i in range(L):
+        s_val = zl[i] + borrow_val
+        if borrow_sig is None:
+            ssig, sval = zs[i], zl[i]
+        else:
+            ssig, sval = f"cmp_s{i}", s_val
+            bld.gate(1, 1, 0, -1, 0, (zs[i], zl[i]), (borrow_sig, borrow_val), (ssig, sval))
+        temp = qm1[i] - sval
+        bout = 1 if temp < 0 else 0
+        diff = temp + B * bout
+        # B*bout - diff - s + qm1[i] = 0
+        bld.gate(B, -1, 0, -1, qm1[i], (f"cmp_bo{i}", bout), (f"cmp_d{i}", diff), (ssig, sval))
+        bld.gate(-1, 0, 1, 0, 0, (f"cmp_bo{i}", bout), (f"cmp_bo{i}", bout), (None, 0))  # bout boolean
+        add_range_check(bld, f"cmp_d{i}", diff, w)
+        borrow_sig, borrow_val = f"cmp_bo{i}", bout
+    bld.gate(1, 0, 0, 0, 0, (borrow_sig, borrow_val), (None, 0), (None, 0))  # final borrow = 0
+
+    return bld.build(), z
+
+
 def build_network_circuit(W1, W2, x):
     """Build the PLONK circuit for y = W2 . square(W1 . x). Returns (circuit, y_public)."""
     bld = _Builder()
