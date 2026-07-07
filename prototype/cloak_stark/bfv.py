@@ -25,12 +25,17 @@ import random
 
 
 class BFV:
-    def __init__(self, n=16, t=257, q=(1 << 60), seed=None):
+    def __init__(self, n=16, t=257, q=(1 << 60), seed=None, base_bits=25):
         self.n = n                      # ring degree (power of two)
         self.t = t                      # plaintext modulus
         self.q = q                      # ciphertext modulus (q >> t^2 * fan-in for correctness)
         self.delta = q // t
         self.rng = random.Random(seed)
+        # relinearization gadget base: c2 is split into base-2^base_bits digits so the
+        # relin noise stays bounded (each digit < base).
+        self.base_bits = base_bits
+        self.base = 1 << base_bits
+        self.n_digits = (q.bit_length() + base_bits - 1) // base_bits
 
     # --- negacyclic ring arithmetic in R_q = Z_q[X]/(X^N + 1) ---
     def _mul(self, a, b):
@@ -93,6 +98,69 @@ class BFV:
     def mul_plain(self, ct, p):
         pp = self._encode(p)                            # plaintext polynomial
         return (self._mul(ct[0], pp), self._mul(ct[1], pp))
+
+    # --- ciphertext x ciphertext multiply (depth+1): tensor -> rescale -> relinearize ---
+    # This is what C1 deliberately skipped. Multiplying two ciphertexts yields a DEGREE-2
+    # ciphertext (d0 + d1*s + d2*s^2); we rescale by t/q (BFV) and then RELINEARIZE the s^2
+    # term back to a normal (c0, c1) using a relin key that encrypts s^2. This is the machinery
+    # a square activation needs.
+    def _mul_int(self, a, b):
+        """Negacyclic product over the INTEGERS (no mod q) — the tensor step needs exact values."""
+        n = self.n
+        acc = [0] * (2 * n)
+        for i, ai in enumerate(a):
+            if ai:
+                for j, bj in enumerate(b):
+                    acc[i + j] += ai * bj
+        return [acc[i] - acc[i + n] for i in range(n)]
+
+    def _center(self, poly):
+        return [v - self.q if v > self.q // 2 else v for v in poly]
+
+    def _rescale(self, v):
+        """round(t/q * v) mod q — rescales a degree-2 coefficient from Delta^2 back to Delta."""
+        return self._round_div(self.t * v, self.q) % self.q
+
+    def relin_key(self, s):
+        """A relinearization key: base-decomposed encryptions of s^2 (b_j + a_j*s = base^j*s^2 + e)."""
+        s2 = self._mul(s, s)
+        rlk = []
+        for j in range(self.n_digits):
+            a = self._uniform()
+            e = self._small()
+            tj = 1 << (self.base_bits * j)
+            a_s = self._mul(a, s)
+            b = [(-(a_s[i]) + e[i] + tj * s2[i]) % self.q for i in range(self.n)]
+            rlk.append((b, list(a)))
+        return rlk
+
+    def _relin(self, e0, e1, e2, rlk):
+        """Fold the s^2 component (e2) back into a degree-1 ciphertext using the relin key."""
+        q, base, bb = self.q, self.base, self.base_bits
+        e2 = [v % q for v in e2]
+        c0 = [v % q for v in e0]
+        c1 = [v % q for v in e1]
+        for j, (bj, aj) in enumerate(rlk):
+            dig = [(e2[c] >> (j * bb)) & (base - 1) for c in range(self.n)]  # base-T digit
+            c0 = self._add(c0, self._mul(dig, bj))
+            c1 = self._add(c1, self._mul(dig, aj))
+        return (c0, c1)
+
+    def mul(self, ct1, ct2, rlk):
+        """Homomorphic ciphertext * ciphertext -> ciphertext of the product (mod t)."""
+        a0, a1 = self._center(ct1[0]), self._center(ct1[1])
+        b0, b1 = self._center(ct2[0]), self._center(ct2[1])
+        d0 = self._mul_int(a0, b0)
+        d1 = [x + y for x, y in zip(self._mul_int(a0, b1), self._mul_int(a1, b0))]
+        d2 = self._mul_int(a1, b1)
+        e0 = [self._rescale(v) for v in d0]
+        e1 = [self._rescale(v) for v in d1]
+        e2 = [self._rescale(v) for v in d2]
+        return self._relin(e0, e1, e2, rlk)
+
+    def square(self, ct, rlk):
+        """Square activation: ct -> ct^2. The FHE-friendly nonlinearity (CryptoNets-style)."""
+        return self.mul(ct, ct, rlk)
 
     # --- the payload: an encrypted dot product == a confidential linear-layer neuron ---
     def encrypted_dot(self, s, enc_xs, weights):
