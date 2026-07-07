@@ -50,11 +50,15 @@ class AIR:
     """
 
     def __init__(self, width, length, transition, boundaries,
-                 constraint_degree=1, blowup=4, n_blind=0):
+                 constraint_degree=1, blowup=4, n_blind=0, point_constraints=None):
         self.w = width
         self.n = length
         self.transition = transition
         self.boundaries = list(boundaries)
+        # point constraints: (row, fn) where fn(row_cells) must be 0 at that single row.
+        # Unlike boundaries (linear cell == value), fn can be nonlinear (e.g. acc^2 - Y),
+        # which is what a square activation needs.
+        self.point_constraints = list(point_constraints or [])
         self.constraint_degree = constraint_degree
         self.blowup = blowup
         self.n_blind = n_blind
@@ -82,10 +86,13 @@ class AIR:
         # boundary quotients: (f_col(x) - value) / (x - g^row)
         for (col, row, val) in self.boundaries:
             terms.append((cur[col] - Fp(val)) / (x - g.pow(row)))
+        # point-constraint quotients: fn(row) / (x - g^row) — fn may be nonlinear
+        for (row, fn) in self.point_constraints:
+            terms.append(fn(cur) / (x - g.pow(row)))
         return sum((a * q for a, q in zip(alphas, terms)), Fp(0))
 
     def n_constraints(self):
-        return self._n_trans() + len(self.boundaries)
+        return self._n_trans() + len(self.boundaries) + len(self.point_constraints)
 
 
 def _alphas(roots, k):
@@ -124,7 +131,7 @@ def prove_air(air: AIR, columns, seed=None) -> dict:
     g, one = air.g, Fp(1)
     inv_Z = batch_inverse([D[k].pow(n) - one for k in range(m)])            # 1 / (x^n - 1)
     last = [D[k] - g.pow(n - 1) for k in range(m)]                          # transition's kept factor
-    rows = {row for (_, row, _) in air.boundaries}
+    rows = {row for (_, row, _) in air.boundaries} | {row for (row, _) in air.point_constraints}
     inv_bound = {row: batch_inverse([D[k] - g.pow(row) for k in range(m)]) for row in rows}
 
     cp_evals = []
@@ -138,6 +145,9 @@ def prove_air(air: AIR, columns, seed=None) -> dict:
         bi = n_trans
         for (col, row, val) in air.boundaries:
             acc = acc + alphas[bi] * (cur[col] - Fp(val)) * inv_bound[row][k]
+            bi += 1
+        for (row, fn) in air.point_constraints:
+            acc = acc + alphas[bi] * fn(cur) * inv_bound[row][k]
             bi += 1
         cp_evals.append(acc)
 

@@ -104,6 +104,22 @@ def batched_dot_air(zs, dot_len, n_blind=0) -> AIR:
     return air
 
 
+def neuron_square_air(y_out, length, n_blind=2) -> AIR:
+    """Verifiable nonlinear neuron: prove y_out = (sum_k a_k b_k)^2 — a dot product followed by a
+    SQUARE activation — while hiding the inputs a,b AND the pre-activation z. The square is a
+    nonlinear point constraint at the output row (z^2 - y_out), which the plain boundary
+    mechanism can't express. This is verifiable nonlinear inference (zkML)."""
+    n = length + 1
+
+    def transition(cur, nxt, x):
+        return [nxt[2] - (cur[2] + nxt[0] * nxt[1])]        # dot accumulation
+
+    boundaries = [(2, 0, 0)]                                 # acc starts at 0
+    point = [(n - 1, lambda cur: cur[2] * cur[2] - Fp(y_out))]  # acc[n-1]^2 == y_out
+    return AIR(3, n, transition, boundaries,
+               constraint_degree=2, n_blind=n_blind, point_constraints=point)
+
+
 def batched_dot_columns(a_lists, b_lists, dot_len):
     """Trace columns for D dot products: each block is a zero row then `dot_len` MAC rows."""
     A, B_, ACC = [], [], []
