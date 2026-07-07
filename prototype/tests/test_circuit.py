@@ -46,3 +46,13 @@ def test_network_rejects_broken_intermediate():
     # tamper a witness cell so a copy-constrained intermediate no longer threads through
     ck.a[3] = ck.a[3] + 1
     assert verify_plonk(ck, prove_plonk(ck)) is False
+
+
+def test_network_is_zero_knowledge():
+    ck, _ = build_network_circuit(W1, W2, X)
+    p1, p2 = prove_plonk(ck, seed=1), prove_plonk(ck, seed=2)
+    assert verify_plonk(ck, p1) and verify_plonk(ck, p2)
+    # witness blinding randomizes the openings -> the hidden intermediates stay hidden
+    opened1 = {v for row in p1["opens"].values() for v in (row[0], row[2], row[4], row[6])}
+    opened2 = {v for row in p2["opens"].values() for v in (row[0], row[2], row[4], row[6])}
+    assert opened1 != opened2

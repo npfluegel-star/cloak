@@ -17,14 +17,17 @@ build & commit the grand-product column Z -> draw the constraint-mixing alphas -
 
 from __future__ import annotations
 
-from .field import Fp, batch_inverse, primitive_root_of_unity
+import random
+
+from .field import Fp, P, batch_inverse, primitive_root_of_unity
 from .merkle import MerkleTree, verify_path
-from .poly import coset_domain, interpolate
+from .poly import Poly, coset_domain, interpolate
 from .transcript import Transcript
 from .fri import prove_fri, verify_fri, fri_query_indices
 from .air import COSET_SHIFT
 
 BLOWUP = 4
+N_BLIND = 8            # witness-blinding terms -> the hidden intermediates stay hidden (ZK)
 
 
 def _next_pow2(x):
@@ -34,8 +37,23 @@ def _next_pow2(x):
     return p
 
 
+def _domain_size(n):
+    # composition degree ~ 4*(n + blinding); size the coset to certify it
+    return BLOWUP * _next_pow2(4 * (n + N_BLIND) + 1)
+
+
 def _lde(col, m):
     return interpolate([Fp(v) for v in col]).evaluate_on_coset(m, Fp(COSET_SHIFT))
+
+
+def _lde_blinded(col, m, n, rng):
+    """LDE a WITNESS column with r(x)*(x^n-1) added: unchanged on the trace rows (constraints
+    still hold) but randomized on the coset, so the query openings reveal nothing."""
+    poly = interpolate([Fp(v) for v in col])
+    if N_BLIND > 0:
+        z_h = Poly([-1] + [0] * (n - 1) + [1])
+        poly = poly + Poly([rng.randrange(P) for _ in range(N_BLIND)]) * z_h
+    return poly.evaluate_on_coset(m, Fp(COSET_SHIFT))
 
 
 class Circuit:
@@ -83,16 +101,19 @@ class Circuit:
                 [self._id(2, i) for i in range(n)])
 
 
-def prove_plonk(ckt: Circuit) -> dict:
+def prove_plonk(ckt: Circuit, seed=None) -> dict:
     n = ckt.n
-    m = BLOWUP * _next_pow2(4 * n + 1)
+    m = _domain_size(n)
     step = m // n
     g = primitive_root_of_unity(n)
     D = coset_domain(m, Fp(COSET_SHIFT))
+    rng = random.Random(seed)
 
-    # ROUND 1: commit the witness columns
+    # ROUND 1: commit the (blinded) witness columns
     t = Transcript()
-    a_ev, b_ev, c_ev = _lde(ckt.a, m), _lde(ckt.b, m), _lde(ckt.c, m)
+    a_ev = _lde_blinded(ckt.a, m, n, rng)
+    b_ev = _lde_blinded(ckt.b, m, n, rng)
+    c_ev = _lde_blinded(ckt.c, m, n, rng)
     wt = [MerkleTree(a_ev), MerkleTree(b_ev), MerkleTree(c_ev)]
     for tree in wt:
         t.absorb_bytes(tree.root)
@@ -111,7 +132,7 @@ def prove_plonk(ckt: Circuit) -> dict:
         num = term(ckt.a[i], ida[i]) * term(ckt.b[i], idb[i]) * term(ckt.c[i], idc[i])
         den = term(ckt.a[i], sa[i]) * term(ckt.b[i], sb[i]) * term(ckt.c[i], sc[i])
         z.append(z[-1] * num / den)
-    z_ev = _lde(z, m)
+    z_ev = _lde_blinded(z, m, n, rng)
     zt = MerkleTree(z_ev)
     t.absorb_bytes(zt.root)
     a0, a1, a2 = (t.challenge_field() for _ in range(3))
@@ -153,7 +174,7 @@ def prove_plonk(ckt: Circuit) -> dict:
 
 def verify_plonk(ckt: Circuit, proof: dict) -> bool:
     n = ckt.n
-    m = BLOWUP * _next_pow2(4 * n + 1)
+    m = _domain_size(n)
     step = m // n
     D = coset_domain(m, Fp(COSET_SHIFT))
     roots, z_root = proof["roots"], proof["z_root"]
