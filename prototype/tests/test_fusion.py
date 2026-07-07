@@ -19,7 +19,8 @@ from cloak_stark.circuit import (build_fhe_mul_rescale_circuit,
                                  build_confidential_nonlinear_neuron_circuit,
                                  build_confidential_network_circuit,
                                  confidential_network_ref, build_bigmul_circuit,
-                                 build_bigmul_modq_circuit)
+                                 build_bigmul_modq_circuit,
+                                 build_multilimb_nonlinear_circuit)
 from cloak_stark.field import P
 from cloak_stark.plonk import prove_plonk, verify_plonk
 
@@ -70,3 +71,16 @@ def test_multilimb_modmul_arbitrary_modulus():
     ck, z = build_bigmul_modq_circuit(x, y, q, w, L)
     assert verify_plonk(ck, prove_plonk(ck, seed=1)) is True
     assert z == (x * y) % q
+
+
+def test_multilimb_nonlinear_step_at_real_q():
+    # the scale-up: a NONLINEAR step (multiply then square) chained from multi-limb modmuls at a
+    # real modulus q > p, the intermediate coefficient bound across the two ops by copy constraints.
+    w, L = 22, 3
+    q = (1 << 65) + (1 << 33) + 7
+    assert q > P
+    a, b = (1 << 40) + 7, (1 << 41) + 3
+    ck, s = build_multilimb_nonlinear_circuit(a, b, q, w, L)
+    assert verify_plonk(ck, prove_plonk(ck, seed=1)) is True
+    h = (a * b) % q
+    assert s == (h * h) % q                                  # (a*b)^2 mod q, all multi-limb, real q>p

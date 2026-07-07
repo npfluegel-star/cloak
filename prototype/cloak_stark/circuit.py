@@ -339,46 +339,76 @@ def _schoolbook(bld, av, asig, bv, bsig, w, L, prefix, addend=None):
     return out
 
 
-def build_bigmul_modq_circuit(x, y, q, w, L):
-    """Multi-limb modular multiply for ARBITRARY q > p (not just powers of two): prove z = x*y mod q.
-    Proves the integer identity x*y = k*q + z across two multi-limb schoolbook products, plus a
-    multi-limb z < q comparison (which pins z uniquely). Completes the mechanism real-FHE q needs."""
+def _modmul_emit(bld, av, asig, bv, bsig, q, w, L, pre):
+    """Emit multi-limb z = (a*b) mod q (a,b given as already-range-checked limb signals) and return
+    the result's limb signals+values, so modular multiplies can be CHAINED into a network."""
     B = 1 << w
-    z, kk = (x * y) % q, (x * y) // q
-    xl, yl, kl, zl, ql = (_to_limbs(v, w, L) for v in (x, y, kk, z, q))
-    bld = _Builder()
-    xs, ys, ks, zs, qs = ([f"{n}{i}" for i in range(L)] for n in "xykzq")
+    a = sum(av[i] << (w * i) for i in range(L))
+    b = sum(bv[i] << (w * i) for i in range(L))
+    z, kk = (a * b) % q, (a * b) // q
+    zl, kl, ql = _to_limbs(z, w, L), _to_limbs(kk, w, L), _to_limbs(q, w, L)
+    ks = [f"{pre}k{i}" for i in range(L)]
+    zs = [f"{pre}z{i}" for i in range(L)]
+    qs = [f"{pre}q{i}" for i in range(L)]
     for i in range(L):
-        for sig, val in ((xs[i], xl[i]), (ys[i], yl[i]), (ks[i], kl[i]), (zs[i], zl[i])):
-            add_range_check(bld, sig, val, w)
+        add_range_check(bld, ks[i], kl[i], w)
+        add_range_check(bld, zs[i], zl[i], w)
         bld.gate(1, 0, 0, 0, -ql[i], (qs[i], ql[i]), (None, 0), (None, 0))   # q public constants
 
-    lhs = _schoolbook(bld, xl, xs, yl, ys, w, L, "L_")
-    rhs = _schoolbook(bld, kl, ks, ql, qs, w, L, "R_", addend=list(zip(zs, zl)))
+    lhs = _schoolbook(bld, av, asig, bv, bsig, w, L, pre + "L")
+    rhs = _schoolbook(bld, kl, ks, ql, qs, w, L, pre + "R", addend=list(zip(zs, zl)))
     for (ls, lv), (rs, rv) in zip(lhs, rhs):
-        bld.gate(1, -1, 0, 0, 0, (ls, lv), (rs, rv), (None, 0))              # lhs_i - rhs_i = 0
+        bld.gate(1, -1, 0, 0, 0, (ls, lv), (rs, rv), (None, 0))              # x*y == k*q + z
 
-    # z < q  <=>  (q-1) - z >= 0 with no final borrow (a multi-limb subtraction)
-    qm1 = _to_limbs(q - 1, w, L)
-    borrow_sig, borrow_val = None, 0
+    qm1 = _to_limbs(q - 1, w, L)                                             # z < q comparison
+    bsig_c, bval_c = None, 0
     for i in range(L):
-        s_val = zl[i] + borrow_val
-        if borrow_sig is None:
+        if bsig_c is None:
             ssig, sval = zs[i], zl[i]
         else:
-            ssig, sval = f"cmp_s{i}", s_val
-            bld.gate(1, 1, 0, -1, 0, (zs[i], zl[i]), (borrow_sig, borrow_val), (ssig, sval))
+            ssig, sval = f"{pre}cs{i}", zl[i] + bval_c
+            bld.gate(1, 1, 0, -1, 0, (zs[i], zl[i]), (bsig_c, bval_c), (ssig, sval))
         temp = qm1[i] - sval
-        bout = 1 if temp < 0 else 0
-        diff = temp + B * bout
-        # B*bout - diff - s + qm1[i] = 0
-        bld.gate(B, -1, 0, -1, qm1[i], (f"cmp_bo{i}", bout), (f"cmp_d{i}", diff), (ssig, sval))
-        bld.gate(-1, 0, 1, 0, 0, (f"cmp_bo{i}", bout), (f"cmp_bo{i}", bout), (None, 0))  # bout boolean
-        add_range_check(bld, f"cmp_d{i}", diff, w)
-        borrow_sig, borrow_val = f"cmp_bo{i}", bout
-    bld.gate(1, 0, 0, 0, 0, (borrow_sig, borrow_val), (None, 0), (None, 0))  # final borrow = 0
+        bo = 1 if temp < 0 else 0
+        diff = temp + B * bo
+        bld.gate(B, -1, 0, -1, qm1[i], (f"{pre}bo{i}", bo), (f"{pre}d{i}", diff), (ssig, sval))
+        bld.gate(-1, 0, 1, 0, 0, (f"{pre}bo{i}", bo), (f"{pre}bo{i}", bo), (None, 0))
+        add_range_check(bld, f"{pre}d{i}", diff, w)
+        bsig_c, bval_c = f"{pre}bo{i}", bo
+    bld.gate(1, 0, 0, 0, 0, (bsig_c, bval_c), (None, 0), (None, 0))          # final borrow = 0
+    return zs, zl
 
-    return bld.build(), z
+
+def build_bigmul_modq_circuit(x, y, q, w, L):
+    """Multi-limb modular multiply for ARBITRARY q > p: prove z = x*y mod q."""
+    bld = _Builder()
+    xs, ys = [f"x{i}" for i in range(L)], [f"y{i}" for i in range(L)]
+    xl, yl = _to_limbs(x, w, L), _to_limbs(y, w, L)
+    for i in range(L):
+        add_range_check(bld, xs[i], xl[i], w)
+        add_range_check(bld, ys[i], yl[i], w)
+    zs, zl = _modmul_emit(bld, xl, xs, yl, ys, q, w, L, "m_")
+    for i in range(L):
+        bld.gate(1, 0, 0, 0, -zl[i], (zs[i], zl[i]), (None, 0), (None, 0))   # pin z public
+    return bld.build(), sum(zl[i] << (w * i) for i in range(L))
+
+
+def build_multilimb_nonlinear_circuit(a, b, q, w, L):
+    """The mechanical scale-up: a real-q (q > p) NONLINEAR step chained from multi-limb modmuls —
+    h = (a*b) mod q, then s = (h*h) mod q — with the intermediate ciphertext coefficient h bound to
+    itself across the two ops by copy constraints. Production-modulus verifiable confidential
+    nonlinearity (BGV-style: modular, no rescale)."""
+    bld = _Builder()
+    asig, bsig = [f"a{i}" for i in range(L)], [f"b{i}" for i in range(L)]
+    al, bl = _to_limbs(a, w, L), _to_limbs(b, w, L)
+    for i in range(L):
+        add_range_check(bld, asig[i], al[i], w)
+        add_range_check(bld, bsig[i], bl[i], w)
+    hs, hl = _modmul_emit(bld, al, asig, bl, bsig, q, w, L, "h_")            # h = a*b mod q
+    ss, sl = _modmul_emit(bld, hl, hs, hl, hs, q, w, L, "s_")                # s = h*h mod q
+    for i in range(L):
+        bld.gate(1, 0, 0, 0, -sl[i], (ss[i], sl[i]), (None, 0), (None, 0))   # pin s public
+    return bld.build(), sum(sl[i] << (w * i) for i in range(L))
 
 
 def build_network_circuit(W1, W2, x):
