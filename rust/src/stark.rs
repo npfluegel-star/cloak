@@ -5,8 +5,15 @@
 //! reset selector, via a single FRI proof. This is the exact workload behind a verifiable
 //! confidential linear layer (each ciphertext-coefficient MAC is one dot product), ported to
 //! Rust for speed. No ZK blinding (ciphertexts are public), so the prover is deterministic.
+//!
+//! Key scaling fix vs the Python reference: instead of D separate boundary constraints (one per
+//! output, making the composition O(m*D)), all outputs are pinned by ONE constraint using public
+//! selector/value polynomials evaluated on the coset via NTT — so the composition is O(m log m)
+//! and the prover scales near-linearly with the layer size.
 
 use std::collections::HashMap;
+
+use rayon::prelude::*;
 
 use crate::field::{batch_inverse, primitive_root_of_unity, Fp, GENERATOR};
 use crate::fri::{fri_query_indices, prove_fri, verify_fri, FriProof};
@@ -18,6 +25,7 @@ const BLOWUP: usize = 4;
 const CONSTRAINT_DEGREE: usize = 3;
 const N_QUERIES: usize = 16;
 const FRI_FINAL: usize = 4;
+const N_CONSTRAINTS: usize = 2; // one transition + one (batched) pin constraint
 
 fn next_pow2(x: usize) -> usize {
     let mut p = 1;
@@ -35,14 +43,15 @@ pub struct AirProof {
 
 /// Public statement + parameters for a batch of D dot products of length `dot_len`.
 pub struct BatchedAir {
-    n: usize,             // trace length = D * (dot_len + 1)
-    m: usize,             // coset (LDE) size
-    step: usize,          // coset-index shift for one row (m / n)
+    n: usize,          // trace length = D * (dot_len + 1)
+    m: usize,          // coset (LDE) size
+    step: usize,       // coset-index shift for one row (m / n)
     dot_len: usize,
-    domain: Vec<Fp>,      // the size-m coset
-    g: Fp,                // trace-domain generator
-    sel: Vec<Fp>,         // sel[k] = first(g * domain[k]) — the next row's reset flag
-    boundaries: Vec<(usize, usize, Fp)>, // (col, row, value)
+    domain: Vec<Fp>,   // the size-m coset
+    g: Fp,             // trace-domain generator
+    sel: Vec<Fp>,      // sel[k]  = first(g * domain[k])  — the next row's reset flag
+    sel_out: Vec<Fp>,  // sel_out[k] = 1 at pin rows (row 0 + each output row), on the coset
+    ovals: Vec<Fp>,    // ovals[k]   = the pinned acc value at those rows, on the coset
 }
 
 impl BatchedAir {
@@ -59,22 +68,24 @@ impl BatchedAir {
         let domain = coset_domain(m, shift);
         let g = primitive_root_of_unity(n as u64);
 
-        // public reset selector: 1 at each block start, evaluated on the coset (NTT), shifted
+        // reset selector: 1 at each block start, evaluated on the coset (NTT), shifted by one row
         let first_vals: Vec<Fp> = (0..n).map(|r| Fp::new((r % b == 0) as u64)).collect();
-        let first_poly = interpolate(&first_vals);
-        let first_on_coset = evaluate_on_coset(&first_poly, m, shift);
+        let first_on_coset = evaluate_on_coset(&interpolate(&first_vals), m, shift);
         let sel: Vec<Fp> = (0..m).map(|k| first_on_coset[(k + step) % m]).collect();
 
-        let mut boundaries = vec![(2usize, 0usize, Fp(0))];
+        // ONE pin constraint for all outputs: acc must equal 0 at row 0 and z_d at each output row.
+        let mut sel_vals = vec![Fp(0); n];
+        let mut oval_vals = vec![Fp(0); n];
+        sel_vals[0] = Fp(1); // pin acc[0] = 0
         for (d_i, &z) in zs.iter().enumerate() {
-            boundaries.push((2, d_i * b + (b - 1), z));
+            let r = d_i * b + (b - 1); // this dot product's output row
+            sel_vals[r] = Fp(1);
+            oval_vals[r] = z;
         }
+        let sel_out = evaluate_on_coset(&interpolate(&sel_vals), m, shift);
+        let ovals = evaluate_on_coset(&interpolate(&oval_vals), m, shift);
 
-        BatchedAir { n, m, step, dot_len, domain, g, sel, boundaries }
-    }
-
-    fn n_constraints(&self) -> usize {
-        1 + self.boundaries.len() // one transition + the boundaries
+        BatchedAir { n, m, step, dot_len, domain, g, sel, sel_out, ovals }
     }
 
     fn build_columns(&self, a_lists: &[Vec<Fp>], b_lists: &[Vec<Fp>]) -> [Vec<Fp>; 3] {
@@ -96,10 +107,16 @@ impl BatchedAir {
         [ca, cb, cc]
     }
 
-    /// The transition numerator at a point given the current/next rows and reset flag.
+    /// Transition numerator: acc_next - (1 - first_next) * (acc_cur + a_next * b_next).
     fn transition(cur: &[Fp; 3], nxt: &[Fp; 3], first_next: Fp) -> Fp {
-        // acc_next - (1 - first_next) * (acc_cur + a_next * b_next)
         nxt[2].sub(Fp(1).sub(first_next).mul(cur[2].add(nxt[0].mul(nxt[1]))))
+    }
+
+    /// Composition value at coset index k, given the current/next rows and 1/(x^n-1). O(1).
+    fn compose(&self, k: usize, cur: &[Fp; 3], nxt: &[Fp; 3], inv_z: Fp, last: Fp, a: &[Fp]) -> Fp {
+        let trans_q = Self::transition(cur, nxt, self.sel[k]).mul(last).mul(inv_z);
+        let pin_q = self.sel_out[k].mul(cur[2].sub(self.ovals[k])).mul(inv_z);
+        a[0].mul(trans_q).add(a[1].mul(pin_q))
     }
 
     pub fn prove(&self, a_lists: &[Vec<Fp>], b_lists: &[Vec<Fp>]) -> AirProof {
@@ -107,49 +124,34 @@ impl BatchedAir {
         let shift = Fp::new(GENERATOR);
         let cols = self.build_columns(a_lists, b_lists);
         let col_evals: Vec<Vec<Fp>> =
-            cols.iter().map(|c| evaluate_on_coset(&interpolate(c), m, shift)).collect();
-        let trees: Vec<MerkleTree> = col_evals.iter().map(|e| MerkleTree::new(e)).collect();
+            cols.par_iter().map(|c| evaluate_on_coset(&interpolate(c), m, shift)).collect();
+        let trees: Vec<MerkleTree> = col_evals.par_iter().map(|e| MerkleTree::new(e)).collect();
         let roots = [trees[0].root(), trees[1].root(), trees[2].root()];
 
-        // Fiat-Shamir mixing challenges
         let mut t = Transcript::new();
         for r in &roots {
             t.absorb_bytes(r);
         }
-        let alphas: Vec<Fp> = (0..self.n_constraints()).map(|_| t.challenge_field()).collect();
+        let alphas: Vec<Fp> = (0..N_CONSTRAINTS).map(|_| t.challenge_field()).collect();
 
-        // batch-invert all public denominators
         let inv_z = batch_inverse(
             &(0..m).map(|k| self.domain[k].pow(self.n as u64).sub(Fp(1))).collect::<Vec<_>>(),
         );
         let g_last = self.g.pow((self.n - 1) as u64);
-        let last: Vec<Fp> = (0..m).map(|k| self.domain[k].sub(g_last)).collect();
-        let mut inv_bound: HashMap<usize, Vec<Fp>> = HashMap::new();
-        for &(_, row, _) in &self.boundaries {
-            inv_bound.entry(row).or_insert_with(|| {
-                let gr = self.g.pow(row as u64);
-                batch_inverse(&(0..m).map(|k| self.domain[k].sub(gr)).collect::<Vec<_>>())
-            });
-        }
 
-        // composition polynomial's evaluations on the coset
-        let mut cp = vec![Fp(0); m];
-        for k in 0..m {
-            let cur = [col_evals[0][k], col_evals[1][k], col_evals[2][k]];
-            let kn = (k + self.step) % m;
-            let nxt = [col_evals[0][kn], col_evals[1][kn], col_evals[2][kn]];
-            let tq = last[k].mul(inv_z[k]);
-            let tt = Self::transition(&cur, &nxt, self.sel[k]);
-            let mut acc = alphas[0].mul(tt).mul(tq);
-            for (bi, &(col, row, val)) in self.boundaries.iter().enumerate() {
-                acc = acc.add(alphas[1 + bi].mul(cur[col].sub(val)).mul(inv_bound[&row][k]));
-            }
-            cp[k] = acc;
-        }
+        // composition — parallel over the m coset points, O(1) work each
+        let cp: Vec<Fp> = (0..m)
+            .into_par_iter()
+            .map(|k| {
+                let cur = [col_evals[0][k], col_evals[1][k], col_evals[2][k]];
+                let kn = (k + self.step) % m;
+                let nxt = [col_evals[0][kn], col_evals[1][kn], col_evals[2][kn]];
+                self.compose(k, &cur, &nxt, inv_z[k], self.domain[k].sub(g_last), &alphas)
+            })
+            .collect();
 
         let fri = prove_fri(&cp, &self.domain, N_QUERIES, FRI_FINAL);
 
-        // binding: open every column at each query point and its next-row neighbour
         let mut opens: HashMap<usize, Vec<(Fp, Vec<[u8; 32]>)>> = HashMap::new();
         for &j0 in &fri.qidx {
             for base in [j0, j0 + m / 2] {
@@ -173,7 +175,7 @@ impl BatchedAir {
         for r in &proof.roots {
             t.absorb_bytes(r);
         }
-        let alphas: Vec<Fp> = (0..self.n_constraints()).map(|_| t.challenge_field()).collect();
+        let alphas: Vec<Fp> = (0..N_CONSTRAINTS).map(|_| t.challenge_field()).collect();
         let qidx = fri_query_indices(&proof.fri);
         let g_last = self.g.pow((self.n - 1) as u64);
 
@@ -202,14 +204,9 @@ impl BatchedAir {
                     Some(r) => r,
                     None => return false,
                 };
-                let tq = self.domain[k].sub(g_last).mul(self.domain[k].pow(self.n as u64).sub(Fp(1)).inv());
-                let tt = Self::transition(&cur, &nxt, self.sel[k]);
-                let mut acc = alphas[0].mul(tt).mul(tq);
-                for (bi, &(col, row, val)) in self.boundaries.iter().enumerate() {
-                    let inv = self.domain[k].sub(self.g.pow(row as u64)).inv();
-                    acc = acc.add(alphas[1 + bi].mul(cur[col].sub(val)).mul(inv));
-                }
-                if acc != cp_val {
+                let inv_z = self.domain[k].pow(self.n as u64).sub(Fp(1)).inv();
+                let got = self.compose(k, &cur, &nxt, inv_z, self.domain[k].sub(g_last), &alphas);
+                if got != cp_val {
                     return false;
                 }
             }

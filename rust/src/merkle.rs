@@ -7,6 +7,7 @@
 use crate::field::Fp;
 use blake2::digest::consts::U32;
 use blake2::{Blake2b, Digest};
+use rayon::prelude::*;
 
 type H = Blake2b<U32>;
 
@@ -38,11 +39,12 @@ impl MerkleTree {
     pub fn new(values: &[Fp]) -> Self {
         let n = values.len();
         assert!(n.is_power_of_two(), "Merkle tree needs a power-of-two leaf count");
-        let mut layer: Vec<[u8; 32]> = values.iter().map(|&v| hash_leaf(v)).collect();
+        // leaf hashing and each layer's pairing are independent -> parallelize with rayon
+        let mut layer: Vec<[u8; 32]> = values.par_iter().map(|&v| hash_leaf(v)).collect();
         let mut layers = vec![layer.clone()];
         while layer.len() > 1 {
             layer = layer
-                .chunks(2)
+                .par_chunks(2)
                 .map(|pair| hash_node(&pair[0], &pair[1]))
                 .collect();
             layers.push(layer.clone());
