@@ -16,7 +16,8 @@ from cloak_stark.bfv import BFV
 from cloak_stark.matmul import dot_product_air, batched_dot_air
 from cloak_stark.air import verify_air
 from cloak_stark.verifiable_fhe import (prove_encrypted_dot, verify_encrypted_dot,
-                                        prove_encrypted_dot_single, verify_encrypted_dot_single)
+                                        prove_encrypted_dot_single, verify_encrypted_dot_single,
+                                        prove_confidential_layer, verify_confidential_layer)
 
 T = 17
 X = [3, 1, 4, 1, 5, 9, 2, 6]        # secret inputs (client)
@@ -77,3 +78,24 @@ def test_c4_single_proof_rejects_corruption():
           for poly in (0, 1) for i in range(bfv.n)]
     bad_air = batched_dot_air(zs, len(enc), n_blind=0)
     assert verify_encrypted_dot_single(bad_air, proof) is False
+
+
+# --- C5: a full multi-neuron confidential layer y = W x in ONE proof ---
+def test_c5_confidential_layer():
+    # small ring keeps the multi-neuron trace quick; D = 3 neurons * 2N = 24 dots -> padded to 32
+    bfv = BFV(n=4, t=T, q=(1 << 32), seed=5)
+    s = bfv.keygen()
+    x = [3, 1, 4, 1, 5, 9, 2]                       # L = 7 encrypted inputs
+    W = [[2, 0, 1, 7, 3, 1, 4],                     # 3 output neurons
+         [1, 1, 1, 1, 1, 1, 1],
+         [0, 2, 0, 2, 0, 2, 0]]
+    enc = [bfv.encrypt(s, xi) for xi in x]
+
+    outputs, air, proof = prove_confidential_layer(bfv, enc, W, seed=1)
+    assert verify_confidential_layer(air, proof) is True         # ONE proof for the whole layer
+
+    # every neuron's output ciphertext decrypts to the true plaintext dot product
+    y = [bfv.decrypt(s, out)[0] for out in outputs]
+    expected = [sum(w * xi for w, xi in zip(row, x)) % T for row in W]
+    assert y == expected
+

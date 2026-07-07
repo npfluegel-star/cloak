@@ -39,6 +39,11 @@ all `2N` coefficient MACs into a single trace, so the entire confidential linear
 FRI proof instead of `2N` — the efficient, production-shaped form (`matmul.batched_dot_air`,
 `verifiable_fhe.prove_encrypted_dot_single`).
 
+**C5 — a full multi-neuron layer** ✅: `verifiable_fhe.prove_confidential_layer` proves an entire
+`y = W·x` (several output neurons, one weight row each) over encrypted inputs in a **single** proof — the
+batched trace just carries `r·2N` dot products (padded to a power of two). Each output ciphertext decrypts
+to the true plaintext neuron. A real confidential linear layer, verified end to end.
+
 ## Layout
 
 ```

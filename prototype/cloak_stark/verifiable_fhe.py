@@ -90,3 +90,47 @@ def prove_encrypted_dot_single(bfv, enc_xs, weights, seed=0):
 
 def verify_encrypted_dot_single(air, proof) -> bool:
     return verify_air(air, proof)
+
+
+# --- C5: a full multi-neuron confidential layer  y = W x  in ONE proof ------------
+# A real linear layer has r output neurons, each with its own weight row. Every neuron is an
+# encrypted dot product of the SAME encrypted inputs against a DIFFERENT weight vector -> r
+# output ciphertexts, r * 2N coefficient MACs. The batched AIR already takes a per-dot weight
+# vector, so the whole layer is one trace; we just pad the dot count to a power of two.
+
+def _pad_pow2_dots(a_lists, b_lists, zs, dot_len):
+    D = len(zs)
+    Dp = 1
+    while Dp < D:
+        Dp <<= 1
+    for _ in range(Dp - D):                   # dummy zero dots: sum of 0*0 = 0
+        a_lists.append([0] * dot_len)
+        b_lists.append([0] * dot_len)
+        zs.append(0)
+    return a_lists, b_lists, zs
+
+
+def prove_confidential_layer(bfv, enc_xs, W, seed=0):
+    """Prove y = W x (r neurons) over encrypted inputs in ONE proof.
+
+    W is r x L plaintext weights; enc_xs are L ciphertexts. Returns (output_ciphertexts, air,
+    proof) where output_ciphertexts[i] decrypts to the i-th neuron's dot product."""
+    n = bfv.n
+    L = len(enc_xs)
+    outputs, a_lists, b_lists, zs = [], [], [], []
+    for row in W:                             # each neuron = one weight row
+        out_i = encrypted_dot_unreduced(enc_xs, row, n)
+        outputs.append(out_i)
+        for poly in (0, 1):
+            for j in range(n):
+                a_lists.append([enc_xs[k][poly][j] for k in range(L)])
+                b_lists.append(list(row))
+                zs.append(out_i[poly][j])
+    _pad_pow2_dots(a_lists, b_lists, zs, L)
+    air = batched_dot_air(zs, L, n_blind=0)
+    proof = prove_air(air, batched_dot_columns(a_lists, b_lists, L), seed=seed)
+    return outputs, air, proof
+
+
+def verify_confidential_layer(air, proof) -> bool:
+    return verify_air(air, proof)
