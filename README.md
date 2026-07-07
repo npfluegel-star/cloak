@@ -49,7 +49,9 @@ to the true plaintext neuron. A real confidential linear layer, verified end to 
 ```
 prototype/cloak_stark/   the from-scratch STARK (field, ntt, poly, merkle, transcript, fri, stark, air, poseidon, matmul, bfv)
 prototype/tests/         a binary scoreboard per milestone (accept truth, reject every cheat)
-rust/                    Rust port of the hot paths (field, ntt, merkle, fri) — parity-tested vs Python
+rust/                    Rust port: hot paths (field, ntt, merkle, fri) + a full batched STARK prover
+                         (stark.rs) — parity-tested vs Python; ~45x faster (an N=16 3-neuron layer
+                         proves in ~0.6s vs ~27s in Python). `cargo run --release --bin bench`
 fhe/                     Track B: encrypted inference with Concrete-ML (needs a Python <3.13 venv)
 zkvm/                    Track C summit: RISC0 proof of the encrypted dot product (core + guest + host)
 ```

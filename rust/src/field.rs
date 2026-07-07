@@ -66,6 +66,27 @@ pub fn primitive_root_of_unity(n: u64) -> Fp {
     Fp(GENERATOR).pow((P - 1) / n)
 }
 
+/// Invert a whole slice with ONE field inversion (Montgomery's trick). All inputs nonzero.
+pub fn batch_inverse(values: &[Fp]) -> Vec<Fp> {
+    let n = values.len();
+    if n == 0 {
+        return vec![];
+    }
+    let mut prefix = Vec::with_capacity(n);
+    let mut acc = Fp(1);
+    for &v in values {
+        prefix.push(acc);
+        acc = acc.mul(v);
+    }
+    let mut inv = acc.inv();
+    let mut out = vec![Fp(0); n];
+    for i in (0..n).rev() {
+        out[i] = prefix[i].mul(inv);
+        inv = inv.mul(values[i]);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
