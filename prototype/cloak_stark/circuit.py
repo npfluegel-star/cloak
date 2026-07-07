@@ -177,6 +177,73 @@ def build_confidential_nonlinear_neuron_circuit(cs, ws, k, t):
     return bld.build(), e
 
 
+def _mac_reduce(bld, ws, in_sigs, in_vals, out_sig, k):
+    """Emit a MAC (sum ws*in) then reduce mod 2^k; `out_sig` carries the reduced coefficient."""
+    q = 1 << k
+    ssig, sval = _dot(bld, ws, in_sigs, in_vals, out_sig + "#sum")
+    r, quo = sval % q, sval // q
+    bld.gate(q, 1, 0, -1, 0, (out_sig + "#quo", quo), (out_sig, r), (ssig, sval))
+    add_range_check(bld, out_sig, r, k)
+    add_range_check(bld, out_sig + "#quo", quo, 2 * k)
+    return out_sig, r
+
+
+def _square_rescale_mod(bld, in_sig, in_val, out_sig, k, t):
+    """Emit the FHE square activation on a ciphertext coefficient: multiply, rescale (floor t*./q),
+    reduce mod 2^k -> a coefficient back in [0, 2^k). `out_sig` carries the result."""
+    q = 1 << k
+    d = in_val * in_val
+    bld.gate(0, 0, 1, -1, 0, (in_sig, in_val), (in_sig, in_val), (out_sig + "#d", d))
+    td = t * d
+    bld.gate(t, 0, 0, -1, 0, (out_sig + "#d", d), (None, 0), (out_sig + "#td", td))
+    eraw, rem = td // q, td % q
+    bld.gate(q, 1, 0, -1, 0, (out_sig + "#er", eraw), (out_sig + "#rem", rem), (out_sig + "#td", td))
+    add_range_check(bld, out_sig + "#rem", rem, k)
+    add_range_check(bld, out_sig + "#er", eraw, 2 * k)
+    a, quo2 = eraw % q, eraw // q
+    bld.gate(q, 1, 0, -1, 0, (out_sig + "#q2", quo2), (out_sig, a), (out_sig + "#er", eraw))
+    add_range_check(bld, out_sig, a, k)
+    add_range_check(bld, out_sig + "#q2", quo2, k)
+    return out_sig, a
+
+
+def build_confidential_network_circuit(cs, W1, W2, k, t):
+    """THE FULL FUSION: prove a whole nonlinear 2-layer network computed on ENCRYPTED data.
+    y = layer2( square( layer1(cs) ) ), every FHE ring operation (MAC, mod-q reduction, multiply,
+    rescale) proven in-circuit, the hidden intermediate ciphertext coefficients (h, a) bound across
+    layers by copy constraints. Verifiable AND confidential multi-layer inference, end to end."""
+    bld = _Builder()
+    c_sigs = [f"c{i}" for i in range(len(cs))]
+
+    h_sigs, h_vals = [], []
+    for i, row in enumerate(W1):                       # layer 1 (confidential linear, reduced)
+        hs, hv = _mac_reduce(bld, row, c_sigs, cs, f"h{i}", k)
+        h_sigs.append(hs)
+        h_vals.append(hv)
+
+    a_sigs, a_vals = [], []
+    for i, (hs, hv) in enumerate(zip(h_sigs, h_vals)):  # square activation (multiply + rescale)
+        as_, av = _square_rescale_mod(bld, hs, hv, f"a{i}", k, t)
+        a_sigs.append(as_)
+        a_vals.append(av)
+
+    y_pub = []
+    for j, row in enumerate(W2):                        # layer 2
+        ys, yv = _mac_reduce(bld, row, a_sigs, a_vals, f"y{j}", k)
+        bld.gate(1, 0, 0, 0, -yv, (ys, yv), (None, 0), (None, 0))   # pin y_j public
+        y_pub.append(yv)
+    return bld.build(), y_pub
+
+
+def confidential_network_ref(cs, W1, W2, k, t):
+    """Plaintext reference matching the circuit's exact integer/mod arithmetic."""
+    q = 1 << k
+    h = [sum(w * c for w, c in zip(row, cs)) % q for row in W1]
+    a = [((t * hi * hi) // q) % q for hi in h]
+    y = [sum(w * ai for w, ai in zip(row, a)) % q for row in W2]
+    return y
+
+
 def build_network_circuit(W1, W2, x):
     """Build the PLONK circuit for y = W2 . square(W1 . x). Returns (circuit, y_public)."""
     bld = _Builder()

@@ -16,7 +16,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cloak_stark.circuit import (build_fhe_mul_rescale_circuit,
-                                 build_confidential_nonlinear_neuron_circuit)
+                                 build_confidential_nonlinear_neuron_circuit,
+                                 build_confidential_network_circuit,
+                                 confidential_network_ref)
 from cloak_stark.plonk import prove_plonk, verify_plonk
 
 
@@ -34,3 +36,11 @@ def test_confidential_nonlinear_neuron_in_circuit():
     q = 1 << k
     h = sum(w * c for w, c in zip(ws, cs)) % q
     assert e == (t * h * h) // q                            # MAC-reduce then square-rescale, proven
+
+
+def test_full_confidential_nonlinear_network_in_circuit():
+    # the north star: a whole nonlinear 2-layer network proven correct on encrypted data
+    cs, W1, W2, k, t = [100, 250], [[3, 1]], [[2]], 8, 17
+    ck, y = build_confidential_network_circuit(cs, W1, W2, k, t)
+    assert verify_plonk(ck, prove_plonk(ck, seed=1)) is True
+    assert y == confidential_network_ref(cs, W1, W2, k, t)   # layer2(square(layer1(cs))), all in-circuit
