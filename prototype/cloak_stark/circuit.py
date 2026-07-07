@@ -244,6 +244,58 @@ def confidential_network_ref(cs, W1, W2, k, t):
     return y
 
 
+def _to_limbs(v, w, L):
+    B = 1 << w
+    return [(v >> (w * i)) & (B - 1) for i in range(L)]
+
+
+def build_bigmul_circuit(x, y, w, L):
+    """CRACK THE WALL: prove z = (x*y) mod 2^(w*L) for values that DON'T fit one field element.
+
+    Real FHE uses a modulus q > the field prime p, so a ciphertext coefficient can't live in one
+    field element. Represent it as L limbs of w bits each (base B = 2^w, so the modulus 2^(w*L) can
+    exceed p). This proves a full multi-limb SCHOOLBOOK multiply in-circuit: form every column sum
+    of partial products, carry-normalize it (each limb < B via a range check, the carry split off
+    by the modular-reduction gadget), and read the low L limbs as z = x*y mod 2^(w*L). Every value
+    handled inside the circuit stays below p; the big number is only ever the limbs' composition.
+    This is the mechanism the production-scale fusion needs (real q > p)."""
+    B = 1 << w
+    xl, yl = _to_limbs(x, w, L), _to_limbs(y, w, L)
+    bld = _Builder()
+    xs = [f"x{i}" for i in range(L)]
+    ys = [f"y{i}" for i in range(L)]
+    for i in range(L):
+        add_range_check(bld, xs[i], xl[i], w)
+        add_range_check(bld, ys[i], yl[i], w)
+
+    carry_sig, carry_val = None, 0
+    z_limbs = []
+    for k in range(2 * L):
+        terms = [(i, k - i) for i in range(L) if 0 <= k - i < L]
+        acc_sig, acc_val = carry_sig, carry_val
+        for (i, j) in terms:
+            p = xl[i] * yl[j]
+            psig = f"p{k}_{i}"
+            bld.gate(0, 0, 1, -1, 0, (xs[i], xl[i]), (ys[j], yl[j]), (psig, p))   # x_i*y_j
+            if acc_sig is None:
+                acc_sig, acc_val = psig, p
+            else:
+                nsig, nval = f"ca{k}_{i}", acc_val + p
+                bld.gate(1, 1, 0, -1, 0, (acc_sig, acc_val), (psig, p), (nsig, nval))
+                acc_sig, acc_val = nsig, nval
+        # split acc into limb (< B) and carry:  B*carry + limb - acc = 0
+        limb, ncarry = acc_val % B, acc_val // B
+        bld.gate(B, 1, 0, -1, 0, (f"cy{k}", ncarry), (f"z{k}", limb), (acc_sig, acc_val))
+        add_range_check(bld, f"z{k}", limb, w)
+        add_range_check(bld, f"cy{k}", ncarry, w + 8)     # carry is a few bits wider than a limb
+        carry_sig, carry_val = f"cy{k}", ncarry
+        if k < L:
+            bld.gate(1, 0, 0, 0, -limb, (f"z{k}", limb), (None, 0), (None, 0))   # pin z limb public
+            z_limbs.append(limb)
+    z = sum(limb << (w * i) for i, limb in enumerate(z_limbs))
+    return bld.build(), z
+
+
 def build_network_circuit(W1, W2, x):
     """Build the PLONK circuit for y = W2 . square(W1 . x). Returns (circuit, y_public)."""
     bld = _Builder()

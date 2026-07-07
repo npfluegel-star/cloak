@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cloak_stark.circuit import (build_fhe_mul_rescale_circuit,
                                  build_confidential_nonlinear_neuron_circuit,
                                  build_confidential_network_circuit,
-                                 confidential_network_ref)
+                                 confidential_network_ref, build_bigmul_circuit)
+from cloak_stark.field import P
 from cloak_stark.plonk import prove_plonk, verify_plonk
 
 
@@ -44,3 +45,15 @@ def test_full_confidential_nonlinear_network_in_circuit():
     ck, y = build_confidential_network_circuit(cs, W1, W2, k, t)
     assert verify_plonk(ck, prove_plonk(ck, seed=1)) is True
     assert y == confidential_network_ref(cs, W1, W2, k, t)   # layer2(square(layer1(cs))), all in-circuit
+
+
+def test_multilimb_modmul_beyond_the_field():
+    # THE research wall: modular multiply where the modulus q > the field prime p, so the operands
+    # do not fit one field element. Multi-limb (base 2^w) makes it fit; this is what real q needs.
+    w, L = 17, 4
+    q = 1 << (w * L)                                         # 2^68 > p (~2^64)
+    assert q > P
+    x, y = (1 << 66) + 12345, (1 << 65) + 999               # both larger than the field prime
+    ck, z = build_bigmul_circuit(x, y, w, L)
+    assert verify_plonk(ck, prove_plonk(ck, seed=1)) is True
+    assert z == (x * y) % q                                  # correct multi-limb modular product
