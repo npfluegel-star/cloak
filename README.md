@@ -64,6 +64,13 @@ cd rust && cargo test                                # Rust: the fast port, pari
 cd zkvm && python3 gen_vector.py && cargo run --release -p host   # the summit: prove + verify the encrypted linear layer
 ```
 
+End-to-end confidential-layer pipeline (BFV in Python → fast STARK proof in Rust):
+
+```
+python3 prototype/gen_layer_vector.py         # encrypt x, compute y = W x, dump the ciphertext MACs
+cd rust && cargo run --release --bin prove_layer   # prove + verify the whole encrypted layer (~0.5s)
+```
+
 ## Design notes
 
 - **Field:** Goldilocks `p = 2^64 − 2^32 + 1` (fast reduction, 2-adic → fast NTT).
