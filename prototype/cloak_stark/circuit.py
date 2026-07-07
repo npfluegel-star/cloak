@@ -127,6 +127,56 @@ def build_fhe_mac_circuit(cs, ws, k):
     return bld.build(), r
 
 
+def build_fhe_mul_rescale_circuit(c, cp, k, t):
+    """Verifiable NONLINEAR FHE operation in-circuit: prove e = floor(t * c * cp / 2^k).
+
+    A homomorphic ciphertext*ciphertext multiply is a product followed by a RESCALE (divide by q,
+    round) — the rescale (a division) is the genuinely hard part to prove, and it is exactly the
+    modular-reduction gadget: t*c*cp = e*q + rem with rem in [0,q), so e is the rescaled result.
+    For a SQUARE activation, c = cp. This is the atomic verifiable *and* confidential nonlinear op
+    (the linear ops are build_fhe_mac_circuit); the full network is these composed."""
+    bld = _Builder()
+    d = c * cp
+    bld.gate(0, 0, 1, -1, 0, ("c", c), ("cp", cp), ("d", d))       # c*cp - d = 0
+    td = t * d
+    bld.gate(t, 0, 0, -1, 0, ("d", d), (None, 0), ("td", td))      # t*d - td = 0
+    q = 1 << k
+    e, rem = td // q, td % q
+    bld.gate(q, 1, 0, -1, 0, ("e", e), ("rem", rem), ("td", td))   # q*e + rem - td = 0  (floor-rescale)
+    add_range_check(bld, "rem", rem, k)                            # 0 <= rem < q
+    add_range_check(bld, "e", e, 2 * k)                            # bound the rescaled result
+    bld.gate(1, 0, 0, 0, -e, ("e", e), (None, 0), (None, 0))       # pin e public
+    return bld.build(), e
+
+
+def build_confidential_nonlinear_neuron_circuit(cs, ws, k, t):
+    """The fusion, composed: prove a server computed a NONLINEAR neuron on ENCRYPTED data correctly.
+    Given input ciphertext coefficients cs and public weights ws, prove
+        h = (sum_i ws[i]*cs[i]) mod 2^k        (confidential linear op, reduction in-circuit)
+        e = floor(t * h*h / 2^k)               (square activation: homomorphic multiply + rescale)
+    all in ONE proof, with the intermediate ciphertext coefficient h bound across the two steps by
+    copy constraints. Verifiable AND confidential nonlinear inference at the neuron level."""
+    bld = _Builder()
+    q = 1 << k
+    c_sigs = [f"c{i}" for i in range(len(cs))]
+    ssig, sval = _dot(bld, ws, c_sigs, cs, "macsum")
+    hmac, mquo = sval % q, sval // q
+    bld.gate(q, 1, 0, -1, 0, ("mquo", mquo), ("h", hmac), (ssig, sval))   # q*mquo + h - macsum = 0
+    add_range_check(bld, "h", hmac, k)
+    add_range_check(bld, "mquo", mquo, k)
+    # square activation on the (wired) reduced coefficient h
+    d = hmac * hmac
+    bld.gate(0, 0, 1, -1, 0, ("h", hmac), ("h", hmac), ("d", d))          # h*h - d = 0
+    td = t * d
+    bld.gate(t, 0, 0, -1, 0, ("d", d), (None, 0), ("td", td))
+    e, rem = td // q, td % q
+    bld.gate(q, 1, 0, -1, 0, ("e", e), ("rem", rem), ("td", td))          # floor-rescale
+    add_range_check(bld, "rem", rem, k)
+    add_range_check(bld, "e", e, 2 * k)
+    bld.gate(1, 0, 0, 0, -e, ("e", e), (None, 0), (None, 0))              # pin e public
+    return bld.build(), e
+
+
 def build_network_circuit(W1, W2, x):
     """Build the PLONK circuit for y = W2 . square(W1 . x). Returns (circuit, y_public)."""
     bld = _Builder()

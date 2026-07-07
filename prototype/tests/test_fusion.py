@@ -1,0 +1,36 @@
+"""Scoreboard for THE FUSION (toy scale): verifiable AND confidential nonlinear inference.
+
+The north star was: run a nonlinear computation on encrypted data (confidential) and prove it was
+done correctly (verifiable). These prove the FHE ring operations IN-CIRCUIT:
+  1. the nonlinear op alone: a homomorphic multiply + rescale, e = floor(t*h*h/q);
+  2. a full confidential nonlinear NEURON: MAC (mod q) -> square-rescale, composed in one proof
+     with the intermediate ciphertext coefficient bound across the two steps by copy constraints.
+
+Toy scale (q < field size) so the modular arithmetic fits one field element; real q > p needs
+multi-limb encoding (the genuine research wall). But the fusion mechanism is real and end-to-end.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cloak_stark.circuit import (build_fhe_mul_rescale_circuit,
+                                 build_confidential_nonlinear_neuron_circuit)
+from cloak_stark.plonk import prove_plonk, verify_plonk
+
+
+def test_verifiable_nonlinear_fhe_op():
+    for h, k, t in [(50, 8, 17), (200, 8, 17), (7, 6, 5)]:
+        ck, e = build_fhe_mul_rescale_circuit(h, h, k, t)   # square: c == cp == h
+        assert verify_plonk(ck, prove_plonk(ck, seed=1)) is True
+        assert e == (t * h * h) // (1 << k)                 # correct product-and-rescale
+
+
+def test_confidential_nonlinear_neuron_in_circuit():
+    cs, ws, k, t = [100, 250, 7, 64], [3, 1, 5, 2], 8, 17
+    ck, e = build_confidential_nonlinear_neuron_circuit(cs, ws, k, t)
+    assert verify_plonk(ck, prove_plonk(ck, seed=1)) is True
+    q = 1 << k
+    h = sum(w * c for w, c in zip(ws, cs)) % q
+    assert e == (t * h * h) // q                            # MAC-reduce then square-rescale, proven
