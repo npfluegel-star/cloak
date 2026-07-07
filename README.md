@@ -47,6 +47,14 @@ FRI proof instead of `2N` — the efficient, production-shaped form (`matmul.bat
 batched trace just carries `r·2N` dot products (padded to a power of two). Each output ciphertext decrypts
 to the true plaintext neuron. A real confidential linear layer, verified end to end.
 
+**Frontier ✅ — a full verifiable *multi-layer* network.** `bfv` gained ciphertext×ciphertext multiply +
+relinearization, so `nn.py` runs a **nonlinear** 2-layer network `y = W₂·square(W₁·x)` fully encrypted
+(`test_nn`). On the proving side, a from-scratch **PLONK** (`plonk.py`: universal gate + permutation copy
+constraints, two-round Fiat-Shamir) lets `circuit.py` compile that whole network into one circuit and prove
+it in a **single proof** with the hidden intermediates bound by copy constraints (`test_circuit`). Poseidon
+was also hardened to real full/partial-round structure. That's verifiable *multi-layer nonlinear* inference,
+end to end — the north-star fragment, realized.
+
 ## Layout
 
 ```
