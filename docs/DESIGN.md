@@ -236,9 +236,14 @@ What's still a deliberate toy or the genuine frontier:
 - **Poseidon** has the real full/partial-round structure and a Cauchy MDS, but the exact round
   counts/constants are standard-shaped, not independently security-vetted.
 - **FHE** is *leveled* (bounded depth; the square costs one level) — no bootstrapping, no CKKS.
-- **Scale — the real wall.** The fusion runs at **toy `q` < field size**, so each ring coefficient fits one
-  field element. Real FHE uses `q > p` (often hundreds of bits), which needs **multi-limb / CRT mod-`q`
-  arithmetic in-circuit** — a large blow-up that is the genuine research frontier. The mechanism is complete
-  and correct; only the modulus size stands between it and a production-shaped system.
+- **Scale — the real wall, now cracked at its core.** The fusion runs at toy `q < p`. Real FHE uses `q > p`,
+  where a coefficient can't fit one field element — the genuine research frontier. `circuit.build_bigmul_circuit`
+  breaks this: it represents big values as base-`2^w` **limbs** and proves a full multi-limb schoolbook
+  modular multiply in-circuit (column sums of partial products, carry-normalized, each limb range-checked) —
+  demonstrated for `q = 2^68 > p` with operands both larger than the field prime (`test_fusion`). Every value
+  the circuit touches stays below `p`; the big number lives only in the limbs. What remains is engineering on
+  a proven mechanism: arbitrary (non-power-of-two) `q` adds a multi-limb `<q` comparison, and wiring the
+  limb arithmetic through the whole FHE network is a (large) composition — not a new idea.
 
-The value was always the climb — and this one reached the summit it was pointed at.
+The value was always the climb — this one reached the summit it was pointed at, and cracked the core of the
+wall past it.
