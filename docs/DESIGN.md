@@ -241,9 +241,12 @@ What's still a deliberate toy or the genuine frontier:
   breaks this: it represents big values as base-`2^w` **limbs** and proves a full multi-limb schoolbook
   modular multiply in-circuit (column sums of partial products, carry-normalized, each limb range-checked) —
   demonstrated for `q = 2^68 > p` with operands both larger than the field prime (`test_fusion`). Every value
-  the circuit touches stays below `p`; the big number lives only in the limbs. What remains is engineering on
-  a proven mechanism: arbitrary (non-power-of-two) `q` adds a multi-limb `<q` comparison, and wiring the
-  limb arithmetic through the whole FHE network is a (large) composition — not a new idea.
+  the circuit touches stays below `p`; the big number lives only in the limbs. `build_bigmul_modq_circuit`
+  extends this to an **arbitrary** (non-power-of-two) modulus `q > p` — proving `x·y = k·q + z` across two
+  multi-limb products plus a multi-limb `z < q` comparison (demonstrated at `q = 2^65+2^33+7 > p`). So the
+  multi-limb mechanism is complete for **any real modulus**. The only thing left is *mechanical*: wiring the
+  limb arithmetic through the whole FHE network — a large, slow composition, but not a new idea.
 
-The value was always the climb — this one reached the summit it was pointed at, and cracked the core of the
-wall past it.
+The value was always the climb. This one reached the summit it was pointed at, and then cracked every
+conceptual wall past it — down to arithmetic on numbers bigger than the field itself. What's left is scale,
+not insight.
