@@ -65,6 +65,50 @@ def _dot(bld, w_row, x_sigs, x_vals, out_sig):
     return acc_sig, acc_val
 
 
+def add_range_check(bld, sig, val, k):
+    """Emit gates proving the value carried by `sig` is in [0, 2^k): bit-decompose it, force each
+    bit boolean, and recompose. Range checks are the tool needed to prove FHE rescale/relin steps
+    in-circuit — and they fit PLONK's gate model directly (no separate lookup argument)."""
+    acc_sig, acc_val = None, 0
+    for j in range(k):
+        bit = (val >> j) & 1
+        bsig = f"{sig}#bit{j}"
+        bld.gate(-1, 0, 1, 0, 0, (bsig, bit), (bsig, bit), (None, 0))   # bit^2 - bit = 0 (boolean)
+        if j == 0:
+            acc_val, acc_sig = bit, f"{sig}#racc0"
+            bld.gate(1, 0, 0, -1, 0, (bsig, bit), (None, 0), (acc_sig, acc_val))  # acc = bit
+        else:
+            out_sig = sig if j == k - 1 else f"{sig}#racc{j}"   # last recomposition IS the value
+            new = acc_val + (bit << j)
+            bld.gate(1 << j, 1, 0, -1, 0, (bsig, bit), (acc_sig, acc_val), (out_sig, new))
+            acc_val, acc_sig = new, out_sig
+
+
+def build_range_circuit(value, k):
+    """A circuit proving a PUBLIC `value` is in [0, 2^k)."""
+    bld = _Builder()
+    add_range_check(bld, "v", value, k)
+    bld.gate(1, 0, 0, 0, -value, ("v", value), (None, 0), (None, 0))    # pin v public
+    return bld.build()
+
+
+def build_modreduce_circuit(a, k):
+    """Verifiable modular reduction: prove a = quo * 2^k + r with r in [0, 2^k), so r = a mod 2^k.
+    This is the atom every verifiable-FHE step needs — ring ops reduce mod q, and proving that
+    reduction correct in-circuit is exactly a division-with-remainder + a range check. `a` and the
+    result r are public; quo is witness and range-checked to stop field-wraparound cheating."""
+    q = 1 << k
+    r = a % q
+    quo = a // q
+    bld = _Builder()
+    # q*quo + r - a = 0
+    bld.gate(q, 1, 0, 0, -a, ("quo", quo), ("r", r), (None, 0))
+    add_range_check(bld, "r", r, k)          # 0 <= r < 2^k  (so r is genuinely a mod 2^k)
+    add_range_check(bld, "quo", quo, k)      # bound quo so quo*q can't wrap the field
+    bld.gate(1, 0, 0, 0, -r, ("r", r), (None, 0), (None, 0))    # pin r public
+    return bld.build(), r
+
+
 def build_network_circuit(W1, W2, x):
     """Build the PLONK circuit for y = W2 . square(W1 . x). Returns (circuit, y_public)."""
     bld = _Builder()
