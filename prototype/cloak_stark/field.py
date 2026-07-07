@@ -82,6 +82,26 @@ def zero() -> Fp: return Fp(0)
 def one() -> Fp: return Fp(1)
 
 
+def batch_inverse(values: list) -> list:
+    """Invert a whole list with ONE field inversion (Montgomery's trick): running products
+    forward, one inverse, then unwind backward. Turns m inversions into 1 inv + O(m) muls —
+    the STARK prover inverts thousands of public denominators, so this is a big speedup.
+    All inputs must be nonzero."""
+    n = len(values)
+    if n == 0:
+        return []
+    prefix, acc = [], Fp(1)
+    for v in values:
+        prefix.append(acc)          # product of everything before index i
+        acc = acc * v
+    inv = acc.inv()                 # 1 / (product of all)
+    out = [Fp(0)] * n
+    for i in range(n - 1, -1, -1):
+        out[i] = prefix[i] * inv    # = 1 / values[i]
+        inv = inv * values[i]
+    return out
+
+
 # --- roots of unity: the bridge to the NTT (next file) -------------------------
 # A "primitive n-th root of unity" w satisfies w^n = 1 but w^k != 1 for 0 < k < n.
 # They only exist for n | (p-1). Goldilocks guarantees them for every n = 2^k up to

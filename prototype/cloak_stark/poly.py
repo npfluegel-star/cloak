@@ -66,8 +66,22 @@ class Poly:
     # --- the operation FRI needs: low-degree extension -------------------------
     def evaluate_on_domain(self, domain: list) -> list:
         """Evaluate this polynomial at every point of `domain` (a list of field
-        elements). Naive Horner per point — fine for the prototype."""
+        elements). Naive Horner per point — fine for small domains."""
         return [self.eval(x) for x in domain]
+
+    def evaluate_on_coset(self, m: int, shift) -> list:
+        """Evaluate on the size-m coset {shift*w^k : k<m} in O(m log m) via the NTT.
+
+        f(shift*w^k) = sum_i (c_i * shift^i) * w^(ik), so scaling the coefficients by shift^i
+        and running an NTT gives the coset evaluations directly — the fast low-degree
+        extension. Matches evaluate_on_domain(coset_domain(m, shift)) exactly, but O(m log m)
+        instead of O(m * degree)."""
+        shift = Fp(shift)
+        scaled, p = [], Fp(1)
+        for c in self.coeffs:
+            scaled.append(c * p)
+            p = p * shift
+        return ntt(scaled, m)
 
 
 def interpolate(values: list) -> "Poly":

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import random
 
-from .field import Fp, GENERATOR, P, primitive_root_of_unity
+from .field import Fp, GENERATOR, P, batch_inverse, primitive_root_of_unity
 from .merkle import MerkleTree, verify_path
 from .poly import Poly, coset_domain, interpolate
 from .fri import prove_fri, verify_fri, fri_query_indices
@@ -109,19 +109,37 @@ def prove_air(air: AIR, columns, seed=None) -> dict:
     rng = random.Random(seed)
     n, m, step, D = air.n, air.m, air.step, air.domain
 
-    # 1) each column -> polynomial, blinded for ZK, low-degree-extended onto the coset
+    # 1) each column -> polynomial, blinded for ZK, low-degree-extended onto the coset.
+    #    The LDE uses the NTT-based coset evaluation (O(m log m)), the prover's hot path.
     polys = [_blind(interpolate([Fp(v) for v in col]), n, air.n_blind, rng) for col in columns]
-    col_evals = [pz.evaluate_on_domain(D) for pz in polys]
+    col_evals = [pz.evaluate_on_coset(m, COSET_SHIFT) for pz in polys]
     trees = [MerkleTree(ev) for ev in col_evals]
     roots = [tr.root for tr in trees]
 
-    # 2) mixing challenges, then the composition polynomial's values on the coset
+    # 2) mixing challenges, then the composition polynomial's values on the coset.
+    #    All constraint denominators are PUBLIC (depend only on x), so batch-invert them once
+    #    across the whole coset instead of dividing at every point.
     alphas = _alphas(roots, air.n_constraints())
+    n_trans = air._n_trans()
+    g, one = air.g, Fp(1)
+    inv_Z = batch_inverse([D[k].pow(n) - one for k in range(m)])            # 1 / (x^n - 1)
+    last = [D[k] - g.pow(n - 1) for k in range(m)]                          # transition's kept factor
+    rows = {row for (_, row, _) in air.boundaries}
+    inv_bound = {row: batch_inverse([D[k] - g.pow(row) for k in range(m)]) for row in rows}
+
     cp_evals = []
     for k in range(m):
         cur = [col_evals[c][k] for c in range(air.w)]
         nxt = [col_evals[c][(k + step) % m] for c in range(air.w)]
-        cp_evals.append(air._composition(D[k], cur, nxt, alphas))
+        acc = Fp(0)
+        tq = last[k] * inv_Z[k]                                            # (x - g^{n-1}) / (x^n - 1)
+        for j, t in enumerate(air.transition(cur, nxt, D[k])):
+            acc = acc + alphas[j] * t * tq
+        bi = n_trans
+        for (col, row, val) in air.boundaries:
+            acc = acc + alphas[bi] * (cur[col] - Fp(val)) * inv_bound[row][k]
+            bi += 1
+        cp_evals.append(acc)
 
     # 3) FRI proves CP is low-degree == every constraint held
     fri_proof = prove_fri(cp_evals, domain=D)

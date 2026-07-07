@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from .field import Fp, primitive_root_of_unity
 from .poly import interpolate
-from .air import AIR, prove_air, verify_air
+from .air import AIR, COSET_SHIFT, prove_air, verify_air
 
 
 def dot_product_air(z, length, n_blind=2) -> AIR:
@@ -83,16 +83,25 @@ def batched_dot_air(zs, dot_len, n_blind=0) -> AIR:
     n = D * B
     if n & (n - 1) != 0:
         raise ValueError(f"D*(dot_len+1) must be a power of two, got {n}")
-    g = primitive_root_of_unity(n)
     first_poly = interpolate([Fp(1 if r % B == 0 else 0) for r in range(n)])  # public selector
 
+    # The transition needs first(g*x) — the NEXT row's flag — at every coset point x = D[k].
+    # Precompute it once on the coset via NTT and index it, instead of a Horner per point.
+    sel = {}  # populated after the AIR (hence the coset) is built
+
     def transition(cur, nxt, x):
-        first_next = first_poly.eval(x * g)          # is the NEXT row a block start?
+        first_next = sel.get(x, Fp(0))       # default only hits the constraint-count probe (x=1)
         return [nxt[2] - (Fp(1) - first_next) * (cur[2] + nxt[0] * nxt[1])]
 
     boundaries = [(2, 0, 0)]                          # first block starts at acc 0
     boundaries += [(2, d * B + (B - 1), int(Fp(z))) for d, z in enumerate(zs)]  # each output
-    return AIR(3, n, transition, boundaries, constraint_degree=3, n_blind=n_blind)
+    air = AIR(3, n, transition, boundaries, constraint_degree=3, n_blind=n_blind)
+
+    first_on_coset = first_poly.evaluate_on_coset(air.m, COSET_SHIFT)
+    dstep = air.m // n                               # multiplying by g shifts a coset index by this
+    for k in range(air.m):
+        sel[air.domain[k]] = first_on_coset[(k + dstep) % air.m]   # first(g * D[k])
+    return air
 
 
 def batched_dot_columns(a_lists, b_lists, dot_len):
