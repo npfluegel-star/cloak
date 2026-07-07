@@ -179,6 +179,11 @@ Run `cd rust && cargo run --release --bin bench` for the size-vs-time table.
 | C4 | Whole layer (all `2N` MACs) in one proof | single FRI proof for the layer |
 | C5 | Multi-neuron layer `y = W·x` in one proof | each output decrypts to the true neuron |
 | perf | NTT LDE + batch-invert + batched-pin + rayon | ~45× → near-linear scaling |
+| — | Poseidon hardened (full+partial rounds, Cauchy MDS) | preimage proof still verifies + hides x |
+| C6 | ct×ct multiply + relin → **nonlinear confidential** net `W₂·square(W₁·x)` | encrypted == plaintext |
+| C7 | Verifiable **nonlinear** neuron `y=(w·x)²` (point constraints) | rejects wrong activation |
+| — | Permutation / grand-product argument (copy constraints) | rejects non-permutations |
+| **PLONK** | **Verifiable multi-layer network** in one proof (gates + copy constraints, ZK) | intermediates hidden + bound |
 
 ---
 
@@ -211,12 +216,21 @@ cd rust && cargo run --release --bin prove_layer
 What's real: the STARK (with zero-knowledge), FRI, the AIR framework, the leveled FHE, and the
 verifiable-confidential-linear-layer fragment — proven three independent ways, and fast.
 
-What's a deliberate toy or out of scope, named so it's never mistaken for the summit:
-- **Poseidon** uses a faithful-but-not-vetted parameter set (no partial rounds, demo MDS/constants).
-- **FHE** is *leveled* — no bootstrapping, no ciphertext×ciphertext, no CKKS.
-- **Inference** is *one linear layer*. Multi-layer networks need nonlinear activations, which need
-  bootstrapping-in-ZK or lookup arguments — the genuine research frontier (proving a single FHE
-  bootstrap in ZK was an 18–48 min result as of early 2026). The fragment points at that mountain;
-  it does not climb it.
+Multi-layer inference now exists in **both** dimensions, but *separately*:
+- **Verifiable** multi-layer — a from-scratch **PLONK** (`plonk.py`: universal gate + permutation copy
+  constraints, two-round Fiat-Shamir, witness-blinded for ZK) proves a whole `y = W₂·square(W₁·x)`
+  network (`circuit.py`) in one zero-knowledge proof, over the field. Intermediates are hidden and
+  bound by copy constraints. (`test_circuit`)
+- **Confidential** multi-layer — `bfv` now has ciphertext×ciphertext multiply + relinearization, so
+  `nn.py` runs the same 2-layer network with a **square activation** entirely on encrypted data. (`test_nn`)
+
+What's still a deliberate toy or the genuine frontier:
+- **Poseidon** now has the real full/partial-round structure and a Cauchy MDS, but the exact round
+  counts/constants are standard-shaped, not independently security-vetted.
+- **FHE** is still *leveled* (bounded depth; the square costs one level) — no bootstrapping, no CKKS.
+- **The remaining frontier — fusing the two:** proving the *FHE-executed* network correct in-circuit
+  (verifiable **and** confidential multi-layer) needs range-check / lookup arguments to prove the FHE
+  rescale and relinearization steps. That is the mountain still ahead; today we have verifiable *or*
+  confidential multi-layer, not yet both at once.
 
 The value was always the climb.
