@@ -8,6 +8,9 @@ This is a deliberately-hard learning build (Rust + cryptography from ~zero). Val
 the point is the climb. Everything is STARK/FRI, bottom-up — because production zkVMs (RISC0 / SP1)
 *are* STARK provers, so hand-rolling one demystifies the tools used at the summit.
 
+**→ [`docs/DESIGN.md`](docs/DESIGN.md) is the full walkthrough** — the trust chain, the key idea per
+layer, how the pieces fit, and how to run everything.
+
 ## Where it's at
 
 **Track A — STARK from scratch** (Python prototype in `prototype/`, Rust port later):
