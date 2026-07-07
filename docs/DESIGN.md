@@ -224,13 +224,21 @@ Multi-layer inference now exists in **both** dimensions, but *separately*:
 - **Confidential** multi-layer — `bfv` now has ciphertext×ciphertext multiply + relinearization, so
   `nn.py` runs the same 2-layer network with a **square activation** entirely on encrypted data. (`test_nn`)
 
-What's still a deliberate toy or the genuine frontier:
-- **Poseidon** now has the real full/partial-round structure and a Cauchy MDS, but the exact round
-  counts/constants are standard-shaped, not independently security-vetted.
-- **FHE** is still *leveled* (bounded depth; the square costs one level) — no bootstrapping, no CKKS.
-- **The remaining frontier — fusing the two:** proving the *FHE-executed* network correct in-circuit
-  (verifiable **and** confidential multi-layer) needs range-check / lookup arguments to prove the FHE
-  rescale and relinearization steps. That is the mountain still ahead; today we have verifiable *or*
-  confidential multi-layer, not yet both at once.
+**The fusion — the north star itself — now runs at toy scale.** With gates + copy constraints + range
+checks + verifiable modular reduction, `circuit.build_confidential_network_circuit` proves a whole
+nonlinear 2-layer network `y = layer2(square(layer1(cs)))` **computed on encrypted data** — every FHE ring
+operation (MAC, mod-`q` reduction, homomorphic multiply, rescale) proven in-circuit, the hidden
+intermediate ciphertext coefficients bound across layers by copy constraints (`test_fusion`). The server
+proves it ran a nonlinear network on ciphertexts correctly; the client verifies without re-running. That is
+**verifiable confidential inference**, end to end.
 
-The value was always the climb.
+What's still a deliberate toy or the genuine frontier:
+- **Poseidon** has the real full/partial-round structure and a Cauchy MDS, but the exact round
+  counts/constants are standard-shaped, not independently security-vetted.
+- **FHE** is *leveled* (bounded depth; the square costs one level) — no bootstrapping, no CKKS.
+- **Scale — the real wall.** The fusion runs at **toy `q` < field size**, so each ring coefficient fits one
+  field element. Real FHE uses `q > p` (often hundreds of bits), which needs **multi-limb / CRT mod-`q`
+  arithmetic in-circuit** — a large blow-up that is the genuine research frontier. The mechanism is complete
+  and correct; only the modulus size stands between it and a production-shaped system.
+
+The value was always the climb — and this one reached the summit it was pointed at.
